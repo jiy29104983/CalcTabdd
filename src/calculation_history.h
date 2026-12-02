@@ -34,7 +34,8 @@ public:
     CalculationRecord calculate(const QString &expression);
     CalculationRecord calculateProgrammer(const QString &expression, ProgrammerConfig config);
     // 参数校验失败不追加记录，返回 id=0 并提供提示。
-    CalculationRecord calculateCustom(const QString &definition, const QString &input, QString &error);
+    CalculationRecord calculateCustom(const QString &definition, const QString &input, QString &error,
+                                      int *errorPosition = nullptr, int *errorLength = nullptr);
     // 同时清空成功和失败记录，重置 ans 与编号。
     void clear();
     // 校验整份快照后替换；失败保持原模型，不求值旧公式。

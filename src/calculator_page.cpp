@@ -6,6 +6,7 @@
 #include "custom_formula.h"
 #include "programmer_engine.h"
 
+#include <QAbstractTextDocumentLayout>
 #include <QApplication>
 #include <QClipboard>
 #include <QComboBox>
@@ -21,6 +22,8 @@
 #include <QKeyEvent>
 #include <QLabel>
 #include <QLineEdit>
+#include <QMouseEvent>
+#include <QPainter>
 #include <QSignalBlocker>
 #include <QMenu>
 #include <QDialog>
@@ -39,6 +42,7 @@
 #include <QtMath>
 #include <QUuid>
 #include <QVBoxLayout>
+#include <functional>
 
 // 摘要按实际可用宽度省略，完整内容仍提供给辅助技术和工具提示。
 class ElidedLabel : public QLabel
@@ -62,6 +66,12 @@ public:
         setAccessibleName(text);
         setToolTip(text);
         updateText();
+        updateGeometry();
+    }
+    void setOnClick(std::function<void()> callback)
+    {
+        m_onClick = std::move(callback);
+        setCursor(m_onClick ? Qt::PointingHandCursor : Qt::ArrowCursor);
     }
 protected:
     void resizeEvent(QResizeEvent *event) override
@@ -74,12 +84,160 @@ protected:
         QLabel::changeEvent(event);
         if (event->type() == QEvent::FontChange || event->type() == QEvent::StyleChange) updateText();
     }
+    void mousePressEvent(QMouseEvent *event) override
+    {
+        if (m_onClick && event->button() == Qt::LeftButton)
+        {
+            m_pressed = true;
+            event->accept();
+            return;
+        }
+        QLabel::mousePressEvent(event);
+    }
+    void mouseReleaseEvent(QMouseEvent *event) override
+    {
+        if (m_onClick && event->button() == Qt::LeftButton)
+        {
+            const bool inside = m_pressed && rect().contains(event->pos());
+            m_pressed = false;
+            if (inside) m_onClick();
+            event->accept();
+            return;
+        }
+        QLabel::mouseReleaseEvent(event);
+    }
 private:
     void updateText()
     {
         setText(fontMetrics().elidedText(m_text, Qt::ElideRight, qMax(0, contentsRect().width() - 2 * margin())));
     }
     QString m_text;
+    std::function<void()> m_onClick;
+    bool m_pressed = false;
+};
+
+// 在现有错误额外选区之外单独绘制配对括号轮廓，不干扰错误高亮与文字选区。
+class FormulaEdit : public QPlainTextEdit
+{
+public:
+    explicit FormulaEdit(QWidget *parent = nullptr) : QPlainTextEdit(parent)
+    {
+        connect(this, &QPlainTextEdit::cursorPositionChanged, this, &FormulaEdit::updateBracketMatch);
+        connect(this, &QPlainTextEdit::textChanged, this, &FormulaEdit::updateBracketMatch);
+        connect(this, &QPlainTextEdit::selectionChanged, this, &FormulaEdit::updateBracketMatch);
+        updateBracketMatch();
+    }
+    void setBracketMatchEnabled(bool enabled)
+    {
+        if (m_bracketMatchEnabled == enabled) return;
+        m_bracketMatchEnabled = enabled;
+        updateBracketMatch();
+    }
+    void setComposing(bool composing)
+    {
+        if (m_composing == composing) return;
+        m_composing = composing;
+        updateBracketMatch();
+    }
+    void updateBracketMatch()
+    {
+        int first = -1;
+        int second = -1;
+        bool matched = false;
+        if (m_bracketMatchEnabled && !m_composing && hasFocus() && !textCursor().hasSelection())
+        {
+            const QString text = toPlainText();
+            const int pos = textCursor().position();
+            if (pos >= 0 && pos <= text.size())
+            {
+                const auto isParen = [](QChar ch) { return ch == QLatin1Char('(') || ch == QLatin1Char(')'); };
+                int probe = -1;
+                if (pos > 0 && isParen(text.at(pos - 1))) probe = pos - 1;
+                else if (pos < text.size() && isParen(text.at(pos))) probe = pos;
+                if (probe >= 0)
+                {
+                    first = probe;
+                    const bool forward = text.at(probe) == QLatin1Char('(');
+                    int depth = 0;
+                    for (int i = probe; forward ? (i < text.size()) : (i >= 0); i += (forward ? 1 : -1))
+                    {
+                        const QChar ch = text.at(i);
+                        if (ch == QLatin1Char('(')) ++depth;
+                        else if (ch == QLatin1Char(')')) --depth;
+                        if (depth == 0)
+                        {
+                            second = i;
+                            matched = true;
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+        if (first != m_bracketFirst || second != m_bracketSecond || matched != m_bracketMatched)
+        {
+            m_bracketFirst = first;
+            m_bracketSecond = second;
+            m_bracketMatched = matched;
+            setProperty("bracketFirst", first);
+            setProperty("bracketSecond", second);
+            setProperty("bracketMatched", matched);
+            viewport()->update();
+        }
+    }
+protected:
+    void focusInEvent(QFocusEvent *event) override
+    {
+        QPlainTextEdit::focusInEvent(event);
+        updateBracketMatch();
+    }
+    void focusOutEvent(QFocusEvent *event) override
+    {
+        QPlainTextEdit::focusOutEvent(event);
+        updateBracketMatch();
+    }
+    void paintEvent(QPaintEvent *event) override
+    {
+        QPlainTextEdit::paintEvent(event);
+        if (m_bracketFirst < 0 || !m_bracketMatchEnabled || m_composing || !hasFocus() || textCursor().hasSelection())
+            return;
+        const QPalette pal = palette();
+        const QColor base = pal.color(QPalette::Base);
+        const QColor accent = pal.color(QPalette::Highlight);
+        const bool dark = base.lightness() < 128;
+        QColor fill = m_bracketMatched ? accent : QColor(dark ? "#f2a49a" : "#b3443b");
+        QColor border = m_bracketMatched ? (dark ? accent.lighter(135) : accent.darker(115))
+                                         : QColor(dark ? "#f2a49a" : "#b3443b");
+        fill.setAlpha(m_bracketMatched ? (dark ? 55 : 40) : (dark ? 65 : 50));
+        border.setAlpha(m_bracketMatched ? 175 : 210);
+        QPainter painter(viewport());
+        painter.setRenderHint(QPainter::Antialiasing, true);
+        const QString text = toPlainText();
+        for (int idx : {m_bracketFirst, m_bracketSecond})
+        {
+            if (idx < 0 || idx >= text.size()) continue;
+            QTextCursor start(document());
+            start.setPosition(idx);
+            const QRect rStart = cursorRect(start);
+            QTextCursor end(document());
+            end.setPosition(idx + 1);
+            const QRect rEnd = cursorRect(end);
+            const int charWidth = (rEnd.y() == rStart.y() && rEnd.left() > rStart.left())
+                ? (rEnd.left() - rStart.left())
+                : qMax(4, fontMetrics().horizontalAdvance(text.at(idx)));
+            const QRect box(rStart.left(), rStart.top(), charWidth, rStart.height());
+            if (!box.intersects(event->rect())) continue;
+            painter.setPen(QPen(border, 1.0));
+            painter.setBrush(fill);
+            painter.drawRoundedRect(QRectF(box).adjusted(0.5, 1.0, -0.5, -1.0), 2.5, 2.5);
+        }
+    }
+private:
+    bool m_bracketMatchEnabled = true;
+    bool m_composing = false;
+    int m_bracketFirst = -1;
+    int m_bracketSecond = -1;
+    bool m_bracketMatched = false;
 };
 
 namespace {
@@ -223,28 +381,16 @@ CalculatorPage::CalculatorPage(QWidget *parent) : QWidget(parent)
     layout->setSpacing(0);
     auto *headerPanel = new QFrame(this);
     headerPanel->setObjectName(QStringLiteral("calculatorHeader"));
-    auto *headerLayout = new QVBoxLayout(headerPanel);
+    auto *headerLayout = new HeaderFlowLayout(1, 2);
     headerLayout->setContentsMargins(20, 12, 20, 12);
-    headerLayout->setSpacing(8);
-    auto *header = new QHBoxLayout;
-    header->setSpacing(8);
+    headerPanel->setLayout(headerLayout);
     auto *title = new QLabel(QStringLiteral("计算器"), this);
     title->setObjectName(QStringLiteral("calculatorTitle"));
     QFont titleFont = font();
     titleFont.setPointSizeF(qMax(12.0, titleFont.pointSizeF() + 2));
     titleFont.setBold(true);
     title->setFont(titleFont);
-    header->addWidget(title);
-    header->addStretch(1);
-    m_answerBadge = new ElidedLabel(this);
-    m_answerBadge->setObjectName(QStringLiteral("answerBadge"));
-    header->addWidget(m_answerBadge);
-    m_count = new QLabel(QStringLiteral("0 条记录"), this);
-    m_count->setObjectName(QStringLiteral("recordCount"));
-    header->addWidget(m_count);
-    headerLayout->addLayout(header);
-    auto *toolbar = new ButtonFlowLayout;
-    headerLayout->addLayout(toolbar);
+    headerLayout->addWidget(title);
     m_exportButton = new QToolButton(this);
     m_exportButton->setObjectName(QStringLiteral("exportHistoryButton"));
     m_exportButton->setText(QStringLiteral("导出记录"));
@@ -259,7 +405,7 @@ CalculatorPage::CalculatorPage(QWidget *parent) : QWidget(parent)
     auto *exportMarkdown = exportMenu->addAction(QStringLiteral("导出为 Markdown…"));
     exportMarkdown->setObjectName(QStringLiteral("exportMarkdown"));
     connect(exportMarkdown, &QAction::triggered, this, [this]() { requestExport(CalculationExport::Format::Markdown); });
-    toolbar->addWidget(m_exportButton);
+    headerLayout->addWidget(m_exportButton);
     m_sessionButton = new QToolButton(this);
     m_sessionButton->setObjectName(QStringLiteral("sessionButton"));
     m_sessionButton->setText(QStringLiteral("本地会话"));
@@ -277,30 +423,57 @@ CalculatorPage::CalculatorPage(QWidget *parent) : QWidget(parent)
     m_saveNowAction = sessionMenu->addAction(QStringLiteral("立即保存／重试"));
     m_saveNowAction->setObjectName(QStringLiteral("saveSessionNow"));
     m_saveNowAction->setEnabled(false);
-    connect(m_saveNowAction, &QAction::triggered, this, [this]() { if (!busy()) saveSession(); });
+    connect(m_saveNowAction, &QAction::triggered, this, [this]() { if (!busy()) saveSession(true); });
     m_stopSavingAction = sessionMenu->addAction(QStringLiteral("停止保存（保留文件）"));
     m_stopSavingAction->setObjectName(QStringLiteral("stopSavingSession"));
     m_stopSavingAction->setEnabled(false);
     connect(m_stopSavingAction, &QAction::triggered, this, &CalculatorPage::stopSaving);
-    toolbar->addWidget(m_sessionButton);
+    headerLayout->addWidget(m_sessionButton);
     m_clearButton = new QPushButton(QStringLiteral("清空会话"), this);
     m_clearButton->setObjectName(QStringLiteral("clearSessionButton"));
     m_clearButton->setToolTip(QStringLiteral("确认后清空记录并重置 ans，保留召回前的草稿"));
     connect(m_clearButton, &QPushButton::clicked, this, &CalculatorPage::requestClearSession);
-    toolbar->addWidget(m_clearButton);
+    headerLayout->addWidget(m_clearButton);
     auto *help = new QPushButton(QStringLiteral("帮助"), this);
     help->setObjectName(QStringLiteral("helpButton"));
-    help->setToolTip(QStringLiteral("查看全部运算、函数、常量与精度限制"));
+    help->setToolTip(QStringLiteral("查看全部运算、函数、常量与精度限制（F1）"));
     connect(help, &QPushButton::clicked, this, [this]() { showCalculatorHelp(window(), programmerMode()); });
-    toolbar->addWidget(help);
+    headerLayout->addWidget(help);
+    m_answerBadge = new ElidedLabel(this);
+    m_answerBadge->setObjectName(QStringLiteral("answerBadge"));
+    m_answerBadge->setOnClick([this]() { copyAnswer(); });
+    headerLayout->addWidget(m_answerBadge);
+    m_count = new QLabel(QStringLiteral("0 条记录"), this);
+    m_count->setObjectName(QStringLiteral("recordCount"));
+    headerLayout->addWidget(m_count);
     layout->addWidget(headerPanel);
-    m_sessionStatus = new QLabel(this);
+    m_sessionStatusBar = new QFrame(this);
+    m_sessionStatusBar->setObjectName(QStringLiteral("sessionStatusBar"));
+    auto *sessionStatusLayout = new QHBoxLayout(m_sessionStatusBar);
+    sessionStatusLayout->setContentsMargins(0, 0, 16, 0);
+    sessionStatusLayout->setSpacing(6);
+    m_sessionStatus = new QLabel(m_sessionStatusBar);
     m_sessionStatus->setObjectName(QStringLiteral("sessionSaveStatus"));
     m_sessionStatus->setWordWrap(true);
     m_sessionStatus->setTextFormat(Qt::PlainText);
-    m_sessionStatus->setContentsMargins(20, 8, 20, 8);
-    m_sessionStatus->hide();
-    layout->addWidget(m_sessionStatus);
+    m_sessionStatus->setContentsMargins(20, 8, 8, 8);
+    sessionStatusLayout->addWidget(m_sessionStatus, 1);
+    m_closeSessionStatus = new QToolButton(m_sessionStatusBar);
+    m_closeSessionStatus->setObjectName(QStringLiteral("closeSessionStatusButton"));
+    m_closeSessionStatus->setText(QStringLiteral("×"));
+    m_closeSessionStatus->setAccessibleName(QStringLiteral("关闭会话提示"));
+    m_closeSessionStatus->setToolTip(QStringLiteral("关闭此提示"));
+    m_closeSessionStatus->setFocusPolicy(Qt::TabFocus);
+    m_closeSessionStatus->setProperty("compact", true);
+    connect(m_closeSessionStatus, &QToolButton::clicked, this, &CalculatorPage::dismissSessionStatus);
+    sessionStatusLayout->addWidget(m_closeSessionStatus, 0, Qt::AlignVCenter);
+    m_sessionStatusBar->hide();
+    m_sessionStatusTimer = new QTimer(this);
+    m_sessionStatusTimer->setObjectName(QStringLiteral("sessionStatusTimer"));
+    m_sessionStatusTimer->setSingleShot(true);
+    m_sessionStatusTimer->setInterval(6000);
+    connect(m_sessionStatusTimer, &QTimer::timeout, this, &CalculatorPage::dismissSessionStatus);
+    layout->addWidget(m_sessionStatusBar);
 
     m_scroll = new QScrollArea(this);
     m_scroll->setObjectName(QStringLiteral("calculationHistory"));
@@ -398,7 +571,7 @@ CalculatorPage::CalculatorPage(QWidget *parent) : QWidget(parent)
     m_normalModeButton->setFocusPolicy(Qt::TabFocus);
     m_normalModeButton->setProperty("modeSegment", true);
     m_normalModeButton->setProperty("compact", true);
-    m_normalModeButton->setToolTip(QStringLiteral("切换为普通计算模式"));
+    m_normalModeButton->setToolTip(QStringLiteral("切换为普通计算模式（Alt+1）"));
     connect(m_normalModeButton, &QToolButton::clicked, m_normalModeAction, &QAction::trigger);
     m_customModeButton = new QToolButton(modeSwitcher);
     m_customModeButton->setObjectName(QStringLiteral("customModeButton"));
@@ -407,7 +580,7 @@ CalculatorPage::CalculatorPage(QWidget *parent) : QWidget(parent)
     m_customModeButton->setFocusPolicy(Qt::TabFocus);
     m_customModeButton->setProperty("modeSegment", true);
     m_customModeButton->setProperty("compact", true);
-    m_customModeButton->setToolTip(QStringLiteral("切换为自定义公式模式"));
+    m_customModeButton->setToolTip(QStringLiteral("切换为自定义公式模式（Alt+2）"));
     connect(m_customModeButton, &QToolButton::clicked, m_customModeAction, &QAction::trigger);
     modeLayout->addWidget(m_normalModeButton);
     modeLayout->addWidget(m_customModeButton);
@@ -418,7 +591,7 @@ CalculatorPage::CalculatorPage(QWidget *parent) : QWidget(parent)
     m_programmerModeButton->setFocusPolicy(Qt::TabFocus);
     m_programmerModeButton->setProperty("modeSegment", true);
     m_programmerModeButton->setProperty("compact", true);
-    m_programmerModeButton->setToolTip(QStringLiteral("固定宽度整数与位运算"));
+    m_programmerModeButton->setToolTip(QStringLiteral("固定宽度整数与位运算（Alt+3）"));
     connect(m_programmerModeButton, &QToolButton::clicked, m_programmerModeAction, &QAction::trigger);
     modeLayout->addWidget(m_programmerModeButton);
     composeLayout->addWidget(modeSwitcher);
@@ -487,13 +660,21 @@ CalculatorPage::CalculatorPage(QWidget *parent) : QWidget(parent)
     m_applyDefinitionButton->setToolTip(QStringLiteral("Enter 应用公式；Esc 还原未应用的修改"));
     connect(m_applyDefinitionButton, &QPushButton::clicked, this, &CalculatorPage::applyDefinition);
     definitionHeader->addWidget(m_applyDefinitionButton);
+    m_revertDefinitionButton = new QPushButton(QStringLiteral("还原"), m_definitionPanel);
+    m_revertDefinitionButton->setObjectName(QStringLiteral("revertDefinitionButton"));
+    m_revertDefinitionButton->setProperty("role", QStringLiteral("quiet"));
+    m_revertDefinitionButton->setProperty("compact", true);
+    m_revertDefinitionButton->setFocusPolicy(Qt::TabFocus);
+    m_revertDefinitionButton->setToolTip(QStringLiteral("还原已确认的公式定义（Esc）"));
+    connect(m_revertDefinitionButton, &QPushButton::clicked, this, &CalculatorPage::revertDefinition);
+    definitionHeader->addWidget(m_revertDefinitionButton);
     definitionLayout->addLayout(definitionHeader);
-    m_definitionInput = new QPlainTextEdit(m_definitionPanel);
+    m_definitionInput = new FormulaEdit(m_definitionPanel);
     m_definitionInput->setObjectName(QStringLiteral("currentCustomDefinition"));
     m_definitionInput->setAccessibleName(QStringLiteral("自定义公式定义"));
     m_definitionInput->setPlaceholderText(QStringLiteral("例如 S=w*h · @ 补全"));
     m_definitionInput->setTabChangesFocus(true);
-    m_definitionInput->setLineWrapMode(QPlainTextEdit::NoWrap);
+    m_definitionInput->setLineWrapMode(QPlainTextEdit::WidgetWidth);
     m_definitionInput->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
     m_definitionInput->installEventFilter(this);
     definitionLayout->addWidget(m_definitionInput);
@@ -514,9 +695,17 @@ CalculatorPage::CalculatorPage(QWidget *parent) : QWidget(parent)
     parameterLabel->setObjectName(QStringLiteral("parameterSectionLabel"));
     parameterHeaderLayout->addWidget(parameterLabel);
     parameterHeaderLayout->addStretch(1);
+    m_clearParametersButton = new QPushButton(QStringLiteral("清空数值"), m_parameterHeader);
+    m_clearParametersButton->setObjectName(QStringLiteral("clearParametersButton"));
+    m_clearParametersButton->setProperty("role", QStringLiteral("quiet"));
+    m_clearParametersButton->setProperty("compact", true);
+    m_clearParametersButton->setFocusPolicy(Qt::TabFocus);
+    m_clearParametersButton->setToolTip(QStringLiteral("清空已填写的参数数值，保留参数名（可用 Ctrl+Z 撤销）"));
+    connect(m_clearParametersButton, &QPushButton::clicked, this, &CalculatorPage::clearParameters);
+    parameterHeaderLayout->addWidget(m_clearParametersButton);
     composeLayout->addWidget(m_parameterHeader);
 
-    m_input = new QPlainTextEdit(composer);
+    m_input = new FormulaEdit(composer);
     m_input->setObjectName(QStringLiteral("formulaInput"));
     m_input->setAccessibleName(QStringLiteral("输入公式"));
     m_input->setPlaceholderText(QStringLiteral("例如 (128 + 256) / 3"));
@@ -566,8 +755,11 @@ CalculatorPage::CalculatorPage(QWidget *parent) : QWidget(parent)
     connect(m_input, &QPlainTextEdit::textChanged, this, [this]() {
         clearInputError();
         showStatus(QString());
+        updateParameterActionsUi();
         updateInputHeights();
     });
+    connect(m_input->document()->documentLayout(), &QAbstractTextDocumentLayout::documentSizeChanged,
+            this, &CalculatorPage::updateInputHeights);
     m_completion = new FormulaCompletion(m_input);
     connect(m_completion, &FormulaCompletion::calculationRequested, this, &CalculatorPage::submit);
     connect(m_completion, &FormulaCompletion::hintChanged, this,
@@ -579,6 +771,8 @@ CalculatorPage::CalculatorPage(QWidget *parent) : QWidget(parent)
         showStatus(QString());
         updateInputHeights();
     });
+    connect(m_definitionInput->document()->documentLayout(), &QAbstractTextDocumentLayout::documentSizeChanged,
+            this, &CalculatorPage::updateInputHeights);
     m_definitionCompletion = new FormulaCompletion(m_definitionInput, true);
     connect(m_definitionCompletion, &FormulaCompletion::calculationRequested, this, &CalculatorPage::applyDefinition);
     connect(m_definitionCompletion, &FormulaCompletion::hintChanged, this,
@@ -586,12 +780,13 @@ CalculatorPage::CalculatorPage(QWidget *parent) : QWidget(parent)
     m_saveTimer = new QTimer(this);
     m_saveTimer->setSingleShot(true);
     m_saveTimer->setInterval(200);
-    connect(m_saveTimer, &QTimer::timeout, this, [this]() { saveSession(); });
+    connect(m_saveTimer, &QTimer::timeout, this, [this]() { saveSession(false); });
     connect(m_input, &QPlainTextEdit::textChanged, this, &CalculatorPage::scheduleSave);
     connect(m_input, &QPlainTextEdit::cursorPositionChanged, this, &CalculatorPage::scheduleSave);
     connect(m_input, &QPlainTextEdit::selectionChanged, this, &CalculatorPage::scheduleSave);
     setFocusProxy(m_input);
     // 显式串起焦点代理前创建的控件，保持输入后 Tab 仍先到“计算”。
+    setTabOrder(m_clearParametersButton, m_input);
     setTabOrder(m_input, calculate);
     setTabOrder(calculate, m_normalModeButton);
     setTabOrder(m_normalModeButton, m_customModeButton);
@@ -599,10 +794,16 @@ CalculatorPage::CalculatorPage(QWidget *parent) : QWidget(parent)
     setTabOrder(m_programmerModeButton, m_bitWidth);
     setTabOrder(m_bitWidth, m_integerType);
     setTabOrder(m_integerType, m_applyDefinitionButton);
-    setTabOrder(m_applyDefinitionButton, m_definitionInput);
+    setTabOrder(m_applyDefinitionButton, m_revertDefinitionButton);
+    setTabOrder(m_revertDefinitionButton, m_definitionInput);
     updateModeUi();
     updateRecordUi();
     applyTheme();
+}
+
+QPlainTextEdit *CalculatorPage::input() const
+{
+    return m_input;
 }
 
 void CalculatorPage::focusInput()
@@ -651,12 +852,26 @@ void CalculatorPage::submit()
         focusInput();
         return;
     }
+    int paramErrorPos = -1;
+    int paramErrorLen = 0;
     QString validationError;
     const CalculationRecord entry = programmerMode() ? m_history.calculateProgrammer(expression, programmerConfig()) : customMode()
-        ? m_history.calculateCustom(m_definition, inputText, validationError) : m_history.calculate(expression);
+        ? m_history.calculateCustom(m_definition, inputText, validationError, &paramErrorPos, &paramErrorLen) : m_history.calculate(expression);
     if (!validationError.isEmpty())
     {
-        showStatus(validationError);
+        if (paramErrorPos >= 0)
+        {
+            CalculationResult paramError;
+            paramError.text = validationError;
+            paramError.errorPosition = paramErrorPos;
+            paramError.errorLength = paramErrorLen;
+            showInputError(paramError, 0);
+        }
+        else
+        {
+            clearInputError();
+            showStatus(validationError);
+        }
         focusInput();
         return;
     }
@@ -685,7 +900,7 @@ void CalculatorPage::submit()
     {
         showInputError(result, skippedWhitespace(inputText));
     }
-    if (m_sessionFile) saveSession();
+    if (m_sessionFile) saveSession(false);
     focusInput();
     QTimer::singleShot(0, this, [this]() {
         if (m_followLatest) m_scroll->verticalScrollBar()->setValue(m_scroll->verticalScrollBar()->maximum());
@@ -873,7 +1088,33 @@ void CalculatorPage::clearSession()
     m_scroll->verticalScrollBar()->setValue(0);
     showStatus(QStringLiteral("会话已清空 · 草稿已保留"), true);
     // 恢复只发生在未开启保存的空白页，因此此处 m_sessionFile 一定为空。
-    if (m_sessionFile) saveSession();
+    if (m_sessionFile) saveSession(false);
+}
+
+void CalculatorPage::copyAnswer()
+{
+    if (busy()) return;
+    const bool programmer = programmerMode();
+    const QString ansText = programmer ? m_history.programmerAnswer().text() : m_history.answer().text();
+    const QString ansSource = programmer ? m_history.programmerAnswer().sourceText() : m_history.answer().sourceText();
+    QApplication::clipboard()->setText(ansText);
+    showStatus(!ansSource.isEmpty()
+        ? QStringLiteral("已复制 ans 数值文本；重新输入按新数字处理，不保留原计算来源")
+        : QStringLiteral("已复制当前 ans 数值：%1").arg(ansText), true);
+}
+
+void CalculatorPage::updateParameterActionsUi()
+{
+    if (!m_clearParametersButton) return;
+    const bool available = !m_composing;
+    bool canClear = false;
+    if (customMode())
+    {
+        CustomFormula formula;
+        if (CustomFormula::parse(m_definition, formula).isEmpty())
+            canClear = m_input->toPlainText() != formula.parameterTemplate(QString());
+    }
+    m_clearParametersButton->setEnabled(available && canClear);
 }
 
 // 记录数与输入法组词共同决定记录区按钮的可用性；集中派生避免各处状态漂移。
@@ -891,12 +1132,24 @@ void CalculatorPage::updateRecordUi()
     {
         m_historyBadge->hide();
     }
-    const QString ansText = programmerMode() ? m_history.programmerAnswer().text() : m_history.answer().text();
+    const bool programmer = programmerMode();
+    const QString ansText = programmer ? m_history.programmerAnswer().text() : m_history.answer().text();
     m_answerBadge->setFullText(QStringLiteral("ans = %1").arg(ansText));
-    const QString ansSource = programmerMode() ? m_history.programmerAnswer().sourceText() : m_history.answer().sourceText();
-    m_answerBadge->setToolTip(ansSource.isEmpty()
-        ? QStringLiteral("上次成功结果：ans = %1").arg(ansText)
-        : QStringLiteral("上次成功结果：ans = %1\n%2").arg(ansText, ansSource));
+    const QString ansSource = programmer ? m_history.programmerAnswer().sourceText() : m_history.answer().sourceText();
+    QStringList tipLines;
+    tipLines.append(QStringLiteral("上次成功结果：ans = %1").arg(ansText));
+    if (programmer)
+    {
+        const auto &progAns = m_history.programmerAnswer();
+        const auto cfg = progAns.config();
+        tipLines.append(QStringLiteral("HEX  %1 · %2 位 · %3")
+            .arg(progAns.hexText())
+            .arg(cfg.bitWidth)
+            .arg(cfg.isSigned ? QStringLiteral("有符号") : QStringLiteral("无符号")));
+    }
+    if (!ansSource.isEmpty()) tipLines.append(ansSource);
+    tipLines.append(QStringLiteral("点击或按 Ctrl+Shift+C 复制数值"));
+    m_answerBadge->setToolTip(tipLines.join(QLatin1Char('\n')));
     const bool available = !m_composing;
     const bool hasRecords = m_history.count() > 0;
     m_historyPager->setVisible(m_history.count() > RecordPageSize);
@@ -911,6 +1164,8 @@ void CalculatorPage::updateRecordUi()
     m_bitWidth->setEnabled(available);
     m_integerType->setEnabled(available);
     m_applyDefinitionButton->setEnabled(available);
+    if (m_revertDefinitionButton) m_revertDefinitionButton->setEnabled(available);
+    updateParameterActionsUi();
     m_clearButton->setEnabled(hasRecords && available);
     m_exportButton->setEnabled(hasRecords && available);
     if (auto *calculate = findChild<QPushButton *>(QStringLiteral("calculateButton")))
@@ -1145,6 +1400,7 @@ CalculatorPage::InputState CalculatorPage::captureInput() const
 
 void CalculatorPage::restoreInput(const InputState &state)
 {
+    clearInputError();
     m_definition = state.customDefinition;
     m_programmerMode = state.programmer;
     m_defining = false;
@@ -1343,6 +1599,48 @@ void CalculatorPage::routeEdit(const QString &command)
     edit(m_editTarget == m_definitionInput ? m_definitionInput : m_input);
 }
 
+bool CalculatorPage::handlePageShortcut(QKeyEvent *key, bool execute)
+{
+    if (m_composing || dialogOpen()) return false;
+    const Qt::KeyboardModifiers rawMods = key->modifiers();
+    const Qt::KeyboardModifiers mods = rawMods & ~Qt::KeypadModifier;
+    if (key->key() == Qt::Key_F1 && mods == Qt::NoModifier)
+    {
+        key->accept();
+        if (execute) showCalculatorHelp(window(), programmerMode());
+        return true;
+    }
+    if (rawMods == Qt::AltModifier
+        && (key->key() == Qt::Key_1 || key->key() == Qt::Key_2 || key->key() == Qt::Key_3))
+    {
+        key->accept();
+        if (execute)
+        {
+            if (m_completion) m_completion->hide();
+            if (m_definitionCompletion) m_definitionCompletion->hide();
+            switchMode(key->key() == Qt::Key_1 ? Mode::Normal
+                : key->key() == Qt::Key_2 ? Mode::Custom : Mode::Programmer);
+        }
+        return true;
+    }
+    if (key->key() == Qt::Key_C && mods == (Qt::ControlModifier | Qt::ShiftModifier))
+    {
+        key->accept();
+        if (execute) copyAnswer();
+        return true;
+    }
+    return false;
+}
+
+bool CalculatorPage::event(QEvent *event)
+{
+    if (event->type() == QEvent::ShortcutOverride)
+    {
+        if (handlePageShortcut(static_cast<QKeyEvent *>(event), false)) return true;
+    }
+    return QWidget::event(event);
+}
+
 bool CalculatorPage::eventFilter(QObject *object, QEvent *event)
 {
     if (object == m_input || object == m_definitionInput)
@@ -1352,12 +1650,14 @@ bool CalculatorPage::eventFilter(QObject *object, QEvent *event)
         if (event->type() == QEvent::InputMethod)
         {
             m_composing = !static_cast<QInputMethodEvent *>(event)->preeditString().isEmpty();
+            static_cast<FormulaEdit *>(object)->setComposing(m_composing);
             if (m_composing) clearInputError();
             updateRecordUi();
         }
         if (event->type() == QEvent::ShortcutOverride || event->type() == QEvent::KeyPress)
         {
             auto *key = static_cast<QKeyEvent *>(event);
+            if (handlePageShortcut(key, event->type() == QEvent::KeyPress)) return true;
             const Qt::KeyboardModifiers modifiers = key->modifiers() & ~Qt::KeypadModifier;
             if (object == m_definitionInput)
             {
@@ -1369,14 +1669,7 @@ bool CalculatorPage::eventFilter(QObject *object, QEvent *event)
                     key->accept();
                     if (event->type() == QEvent::KeyPress)
                     {
-                        if (cancel)
-                        {
-                            m_defining = false;
-                            resetDefinitionEditor(m_definition);
-                            updateModeUi();
-                            focusInput();
-                            showStatus(QStringLiteral("已还原公式"), true);
-                        }
+                        if (cancel) revertDefinition();
                         else if (modifiers == Qt::NoModifier || modifiers == Qt::ControlModifier) applyDefinition();
                     }
                     return true;
@@ -1410,7 +1703,11 @@ bool CalculatorPage::eventFilter(QObject *object, QEvent *event)
     return QWidget::eventFilter(object, event);
 }
 
-void CalculatorPage::keyPressEvent(QKeyEvent *event) { event->accept(); }
+void CalculatorPage::keyPressEvent(QKeyEvent *event)
+{
+    if (handlePageShortcut(event, true)) return;
+    event->accept();
+}
 void CalculatorPage::keyReleaseEvent(QKeyEvent *event) { event->accept(); }
 
 void CalculatorPage::hideEvent(QHideEvent *event)
@@ -1418,7 +1715,7 @@ void CalculatorPage::hideEvent(QHideEvent *event)
     if (m_clearConfirmation) m_clearConfirmation->reject();
     if (m_exportDialog) m_exportDialog->reject();
     if (m_sessionDialog) m_sessionDialog->reject();
-    if (m_sessionDirty) saveSession();
+    if (m_sessionDirty) saveSession(false);
     QWidget::hideEvent(event);
 }
 
@@ -1457,6 +1754,11 @@ void CalculatorPage::applyTheme()
     for (auto *button : findChildren<QAbstractButton *>())
         if (button->window() == window()) CalculatorStyle::prepareButton(button);
     applyErrorHighlight();
+    if (m_sessionButton) repolishWidget(m_sessionButton);
+    if (m_sessionStatusBar) repolishWidget(m_sessionStatusBar);
+    if (m_sessionStatus) repolishWidget(m_sessionStatus);
+    if (m_input) m_input->viewport()->update();
+    if (m_definitionInput) m_definitionInput->viewport()->update();
     CalculatorStyle::applyDialog(m_exportDialog, colors);
     CalculatorStyle::applyDialog(m_sessionDialog, colors);
     CalculatorStyle::applyDialog(m_clearConfirmation, colors);
@@ -1466,7 +1768,7 @@ CalculatorPage::~CalculatorPage()
 {
     disconnect(qApp, &QApplication::focusChanged, this, nullptr);
     // QWidget 的子控件此时仍在；即使没有先收到 hideEvent 也提交最后的已上屏草稿。
-    if (m_sessionDirty) saveSession();
+    if (m_sessionDirty) saveSession(false);
 }
 
 CalculationSession CalculatorPage::captureSession() const
@@ -1519,30 +1821,62 @@ void CalculatorPage::scheduleSave()
     m_saveTimer->start();
 }
 
-void CalculatorPage::updateSessionStatus(const QString &error)
+void CalculatorPage::dismissSessionStatus()
+{
+    const bool hadFocus = m_closeSessionStatus && m_closeSessionStatus->hasFocus();
+    if (m_sessionStatusTimer) m_sessionStatusTimer->stop();
+    if (m_sessionStatusBar) m_sessionStatusBar->hide();
+    if (hadFocus) focusInput();
+}
+
+void CalculatorPage::updateSessionStatus(const QString &error, bool transient)
 {
     m_saveNowAction->setEnabled(bool(m_sessionFile));
     m_stopSavingAction->setEnabled(bool(m_sessionFile));
-    m_sessionStatus->setProperty("error", !error.isEmpty());
-    if (!error.isEmpty())
+    m_sessionButton->setProperty("active", bool(m_sessionFile));
+    repolishWidget(m_sessionButton);
+    m_sessionButton->setToolTip(m_sessionFile
+        ? QStringLiteral("自动保存已开启：%1\n保存三种模式的记录、ans、草稿与设置").arg(m_sessionFile->path())
+        : QStringLiteral("保存三种模式的记录、ans、草稿与设置；默认不保存，文件由当前窗口独占"));
+    const bool isError = !error.isEmpty();
+    m_sessionStatus->setProperty("error", isError);
+    m_sessionStatusBar->setProperty("error", isError);
+    m_sessionStatusTimer->stop();
+    if (isError)
     {
         m_sessionStatus->setText(QStringLiteral("%1\n当前记录与草稿仍保留。请通过“本地会话”重试或另存新文件，成功保存前不要关闭标签。")
             .arg(error));
+        m_sessionStatus->setToolTip(QString());
     }
     else if (m_sessionFile)
-        m_sessionStatus->setText(QStringLiteral("本地保存已开启 · %1\n关闭后可在空白计算器中选择“恢复会话”。").arg(m_sessionFile->path()));
-    else m_sessionStatus->setText(QStringLiteral("本地保存已停止，已保存文件保留；后续更改仅在当前标签有效。"));
+    {
+        const QFileInfo info(m_sessionFile->path());
+        m_sessionStatus->setText(QStringLiteral("本地保存已开启 · %1").arg(info.fileName()));
+        m_sessionStatus->setToolTip(m_sessionFile->path());
+        if (transient) m_sessionStatusTimer->start();
+    }
+    else
+    {
+        m_sessionStatus->setText(QStringLiteral("本地保存已停止，已保存文件保留；后续更改仅在当前标签有效。"));
+        m_sessionStatus->setToolTip(QString());
+        if (transient) m_sessionStatusTimer->start();
+    }
     repolishWidget(m_sessionStatus);
-    m_sessionStatus->show();
+    repolishWidget(m_sessionStatusBar);
+    m_sessionStatusBar->show();
 }
 
-bool CalculatorPage::saveSession()
+bool CalculatorPage::saveSession(bool showSuccessStatus)
 {
     m_saveTimer->stop();
     if (!m_sessionFile) return true;
+    const bool wasError = m_sessionStatus->property("error").toBool();
     const QString error = m_sessionFile->save(captureSession());
     m_sessionDirty = !error.isEmpty();
-    updateSessionStatus(error.isEmpty() ? QString() : QStringLiteral("保存失败：%1").arg(error));
+    if (!error.isEmpty())
+        updateSessionStatus(QStringLiteral("保存失败：%1").arg(error), false);
+    else if (showSuccessStatus || wasError)
+        updateSessionStatus(QString(), true);
     return error.isEmpty();
 }
 
@@ -1550,9 +1884,9 @@ void CalculatorPage::stopSaving()
 {
     if (busy() || !m_sessionFile) return;
     // 失败时继续持有文件与可见会话，用户可以重试或另存。
-    if (!saveSession()) return;
+    if (!saveSession(false)) return;
     m_sessionFile.reset();
-    updateSessionStatus();
+    updateSessionStatus(QString(), true);
 }
 
 void CalculatorPage::requestSessionFile(bool restore)
@@ -1602,9 +1936,19 @@ void CalculatorPage::updateDefinitionStateUi()
 {
     if (!m_definitionStateBadge) return;
     const bool pending = hasPendingDefinition();
-    m_definitionStateBadge->setVisible(pending && (customMode() || m_defining));
+    const bool visible = pending && (customMode() || m_defining);
+    m_definitionStateBadge->setVisible(visible);
     m_definitionStateBadge->setProperty("pending", pending);
     repolishWidget(m_definitionStateBadge);
+    if (m_revertDefinitionButton)
+    {
+        const bool firstDefine = m_defining && !customMode();
+        m_revertDefinitionButton->setText(firstDefine ? QStringLiteral("取消") : QStringLiteral("还原"));
+        m_revertDefinitionButton->setToolTip(firstDefine
+            ? QStringLiteral("取消首次定义并返回上一模式（Esc）")
+            : QStringLiteral("还原已确认的公式定义（Esc）"));
+        m_revertDefinitionButton->setVisible(visible);
+    }
 }
 
 void CalculatorPage::updateInputHeights()
@@ -1625,13 +1969,23 @@ void CalculatorPage::updateInputHeights()
         if (editor->height() != height || editor->minimumHeight() != height)
             editor->setFixedHeight(height);
     };
-    fitPlaceholder(m_definitionInput, QFontMetrics(m_definitionInput->font()).lineSpacing() + 26);
+    const int defLineSpacing = QFontMetrics(m_definitionInput->font()).lineSpacing();
+    const int defLines = m_definitionInput->toPlainText().isEmpty()
+        ? 1
+        : qBound(1, qRound(m_definitionInput->document()->size().height()), 3);
+    fitPlaceholder(m_definitionInput, defLines * defLineSpacing + 26);
     CustomFormula formula;
     const bool custom = customMode() || m_defining;
     const bool validFormula = custom && CustomFormula::parse(m_definition, formula).isEmpty();
-    const int rows = validFormula ? qBound(3, formula.parameters().size(), 6) : 0;
-    fitPlaceholder(m_input, custom ? rows * QFontMetrics(m_input->font()).lineSpacing() + 28
-        : qMax(76, 2 * QFontMetrics(m_input->font()).lineSpacing() + 28));
+    const int minCustomRows = validFormula ? qBound(3, formula.parameters().size(), 6) : 0;
+    const int visualLines = m_input->toPlainText().isEmpty()
+        ? 0
+        : qRound(m_input->document()->size().height());
+    const int customRows = qBound(minCustomRows, visualLines, 8);
+    const int normalRows = qBound(2, visualLines, 5);
+    const int inputLineSpacing = QFontMetrics(m_input->font()).lineSpacing();
+    fitPlaceholder(m_input, custom ? customRows * inputLineSpacing + 28
+        : qMax(76, normalRows * inputLineSpacing + 28));
 }
 
 void CalculatorPage::updateModeUi()
@@ -1656,6 +2010,7 @@ void CalculatorPage::updateModeUi()
     const bool showParams = !m_defining || customMode();
     m_parameterHeader->setVisible(custom && showParams);
     m_input->setVisible(showParams);
+    m_input->setBracketMatchEnabled(!custom);
     m_definitionCompletion->setEnabled(custom);
     m_completion->setEnabled(!custom);
     m_completion->setProgrammerMode(programmer);
@@ -1742,5 +2097,37 @@ void CalculatorPage::applyDefinition()
     m_customInput = {input, position, position, formula.definition()};
     restoreInput(m_customInput);
     showStatus(QStringLiteral("公式已应用"), true);
+    scheduleSave();
+}
+
+void CalculatorPage::revertDefinition()
+{
+    if (busy()) return;
+    const bool firstDefine = m_defining && !customMode();
+    m_defining = false;
+    resetDefinitionEditor(m_definition);
+    updateModeUi();
+    focusInput();
+    showStatus(firstDefine ? QStringLiteral("已取消定义") : QStringLiteral("已还原公式"), true);
+}
+
+void CalculatorPage::clearParameters()
+{
+    if (busy() || !customMode()) return;
+    CustomFormula formula;
+    if (!CustomFormula::parse(m_definition, formula).isEmpty()) return;
+    const QString emptyTemplate = formula.parameterTemplate(QString());
+    if (m_input->toPlainText() == emptyTemplate) return;
+    clearInputError();
+    QTextCursor cursor(m_input->document());
+    cursor.beginEditBlock();
+    cursor.select(QTextCursor::Document);
+    cursor.insertText(emptyTemplate);
+    cursor.endEditBlock();
+    const int position = emptyTemplate.isEmpty() ? 0 : emptyTemplate.indexOf(QLatin1Char('=')) + 1;
+    cursor.setPosition(position);
+    m_input->setTextCursor(cursor);
+    focusInput();
+    showStatus(QStringLiteral("已清空参数数值 · 可按 Ctrl+Z 撤销"), true);
     scheduleSave();
 }

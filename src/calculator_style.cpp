@@ -103,13 +103,22 @@ QString CalculatorStyle::sheet(const QPalette &source, const QFont &font)
         QLabel#recordCount, QLabel#recordNumber,
         QLabel#emptyHistory, QLabel#helpMatchCount, QLabel#clearSessionDetails,
         QLabel#sessionSaveStatus, QLabel#programmerHint { color: @muted; }
-        QLabel#sessionSaveStatus { border-bottom: 1px solid @border; }
-        QLabel#sessionSaveStatus[error="true"] { color: @error; border-bottom-color: @errorBorder; }
+        QFrame#sessionStatusBar { background: transparent; border-bottom: 1px solid @border; }
+        QFrame#sessionStatusBar[error="true"] { border-bottom-color: @errorBorder; }
+        QLabel#sessionSaveStatus { border: none; background: transparent; }
+        QLabel#sessionSaveStatus[error="true"] { color: @error; }
+        QToolButton#closeSessionStatusButton {
+            background: transparent; color: @muted; border: 1px solid transparent;
+            border-radius: 4px; padding: 1px 6px; font-weight: bold;
+        }
+        QToolButton#closeSessionStatusButton:hover { background: @hover; border-color: @border; color: @text; }
+        QToolButton#sessionButton[active="true"] { border-color: @accentBorder; background: @accentSoft; }
         QLabel#recordCount { background: @hover; border-radius: 10px; padding: 3px 10px; font-size: @captionSize; }
         QLabel#answerBadge {
             background: @accentSoft; color: @text; border: 1px solid @accentBorder;
             border-radius: 10px; padding: 3px 10px; font-size: @captionSize; font-weight: bold;
         }
+        QLabel#answerBadge:hover { border-color: @accent; }
         QLabel#recordNumber {
             background: @hover; color: @muted; border-radius: 4px;
             padding: 2px 7px; font-size: @captionSize; font-weight: bold;
@@ -346,4 +355,185 @@ int ButtonFlowLayout::arrange(const QRect &rect, bool apply) const
         height = qMax(height, size.height());
     }
     return y + height - rect.y();
+}
+
+HeaderFlowLayout::HeaderFlowLayout(int leadingCount, int trailingCount)
+    : m_leading(leadingCount), m_trailing(trailingCount)
+{
+    setContentsMargins(0, 0, 0, 0);
+    setSpacing(8);
+}
+
+HeaderFlowLayout::~HeaderFlowLayout()
+{
+    while (auto *item = takeAt(0)) delete item;
+}
+
+void HeaderFlowLayout::addItem(QLayoutItem *item)
+{
+    m_items.append(item);
+}
+
+int HeaderFlowLayout::count() const
+{
+    return m_items.size();
+}
+
+QLayoutItem *HeaderFlowLayout::itemAt(int index) const
+{
+    return itemAtHelper(m_items, index);
+}
+
+QLayoutItem *HeaderFlowLayout::takeAt(int index)
+{
+    return index >= 0 && index < m_items.size() ? m_items.takeAt(index) : nullptr;
+}
+
+QSize HeaderFlowLayout::minimumSize() const
+{
+    QSize size;
+    for (auto *item : m_items) size = size.expandedTo(item->minimumSize());
+    int left = 0, top = 0, right = 0, bottom = 0;
+    getContentsMargins(&left, &top, &right, &bottom);
+    return size + QSize(left + right, top + bottom);
+}
+
+QSize HeaderFlowLayout::sizeHint() const
+{
+    int width = 0;
+    for (auto *item : m_items) width += item->sizeHint().width() + spacing();
+    int left = 0, top = 0, right = 0, bottom = 0;
+    getContentsMargins(&left, &top, &right, &bottom);
+    return QSize(qMax(0, width - spacing()) + left + right, minimumSize().height());
+}
+
+int HeaderFlowLayout::heightForWidth(int width) const
+{
+    int left = 0, top = 0, right = 0, bottom = 0;
+    getContentsMargins(&left, &top, &right, &bottom);
+    return arrange(QRect(0, 0, qMax(1, width - left - right), 0), false) + top + bottom;
+}
+
+void HeaderFlowLayout::setGeometry(const QRect &rect)
+{
+    QLayout::setGeometry(rect);
+    int left = 0, top = 0, right = 0, bottom = 0;
+    getContentsMargins(&left, &top, &right, &bottom);
+    arrange(rect.adjusted(left, top, -right, -bottom), true);
+}
+
+int HeaderFlowLayout::arrange(const QRect &rect, bool apply) const
+{
+    if (m_items.size() < m_leading + m_trailing || m_leading < 1 || m_trailing < 2)
+        return 0;
+    QLayoutItem *titleItem = m_items.first();
+    QLayoutItem *ansItem = m_items.at(m_items.size() - 2);
+    QLayoutItem *countItem = m_items.last();
+    QList<QLayoutItem *> actionItems;
+    for (int i = m_leading; i < m_items.size() - m_trailing; ++i)
+        if (!m_items.at(i)->isEmpty()) actionItems.append(m_items.at(i));
+
+    const int gap = spacing();
+    const int titleGap = gap * 2;
+    const QSize titleSize = titleItem->sizeHint();
+    const QSize ansSize = ansItem->sizeHint();
+    const QSize countSize = countItem->sizeHint();
+    int actionsWidth = 0;
+    int actionsHeight = 0;
+    for (QLayoutItem *item : actionItems)
+    {
+        const QSize s = item->sizeHint();
+        actionsWidth += s.width() + gap;
+        actionsHeight = qMax(actionsHeight, s.height());
+    }
+    if (!actionItems.isEmpty()) actionsWidth -= gap;
+
+    const int ansSample = ansItem->widget()
+        ? ansItem->widget()->fontMetrics().horizontalAdvance(QStringLiteral("ans = 000000000000")) + 24
+        : 160;
+    const int minSingleRow = titleSize.width() + titleGap + actionsWidth + titleGap
+        + ansSample + gap + countSize.width();
+
+    if (rect.width() >= minSingleRow)
+    {
+        const int rowHeight = qMax(qMax(titleSize.height(), actionsHeight),
+                                   qMax(ansSize.height(), countSize.height()));
+        int x = rect.x();
+        if (apply)
+            titleItem->setGeometry(QRect(x, rect.y() + (rowHeight - titleSize.height()) / 2,
+                                         titleSize.width(), titleSize.height()));
+        x += titleSize.width() + titleGap;
+        for (QLayoutItem *item : actionItems)
+        {
+            const QSize s = item->sizeHint();
+            if (apply)
+                item->setGeometry(QRect(x, rect.y() + (rowHeight - s.height()) / 2, s.width(), s.height()));
+            x += s.width() + gap;
+        }
+        const int actionsRight = actionItems.isEmpty() ? (rect.x() + titleSize.width()) : (x - gap);
+        const int countX = rect.x() + rect.width() - countSize.width();
+        if (apply)
+            countItem->setGeometry(QRect(countX, rect.y() + (rowHeight - countSize.height()) / 2,
+                                         countSize.width(), countSize.height()));
+        const int availableAns = qMax(0, (countX - gap) - (actionsRight + titleGap));
+        const int ansWidth = qMin(ansSize.width(), availableAns);
+        if (apply)
+            ansItem->setGeometry(QRect(countX - gap - ansWidth, rect.y() + (rowHeight - ansSize.height()) / 2,
+                                       ansWidth, ansSize.height()));
+        return rowHeight;
+    }
+
+    int y = rect.y();
+    const int minBadgeAns = qMin(ansSize.width(), 64);
+    if (titleSize.width() + gap + minBadgeAns + gap + countSize.width() <= rect.width())
+    {
+        const int row1Height = qMax(titleSize.height(), qMax(ansSize.height(), countSize.height()));
+        const int countX = rect.x() + rect.width() - countSize.width();
+        const int availableAns = qMax(0, countX - gap - (rect.x() + titleSize.width() + gap));
+        const int ansWidth = qMin(ansSize.width(), availableAns);
+        if (apply)
+        {
+            titleItem->setGeometry(QRect(rect.x(), y + (row1Height - titleSize.height()) / 2,
+                                         titleSize.width(), titleSize.height()));
+            ansItem->setGeometry(QRect(countX - gap - ansWidth, y + (row1Height - ansSize.height()) / 2,
+                                       ansWidth, ansSize.height()));
+            countItem->setGeometry(QRect(countX, y + (row1Height - countSize.height()) / 2,
+                                         countSize.width(), countSize.height()));
+        }
+        y += row1Height + gap;
+    }
+    else
+    {
+        if (apply)
+            titleItem->setGeometry(QRect(rect.x(), y, qMin(titleSize.width(), rect.width()), titleSize.height()));
+        y += titleSize.height() + gap;
+        const int badgeHeight = qMax(ansSize.height(), countSize.height());
+        const int countWidth = qMin(countSize.width(), rect.width());
+        const int countX = rect.x() + rect.width() - countWidth;
+        const int ansWidth = qMin(ansSize.width(), qMax(0, countX - gap - rect.x()));
+        if (apply)
+        {
+            ansItem->setGeometry(QRect(rect.x(), y + (badgeHeight - ansSize.height()) / 2, ansWidth, ansSize.height()));
+            countItem->setGeometry(QRect(countX, y + (badgeHeight - countSize.height()) / 2,
+                                         countWidth, countSize.height()));
+        }
+        y += badgeHeight + gap;
+    }
+
+    int x = rect.x();
+    int rowHeight = 0;
+    for (QLayoutItem *item : actionItems)
+    {
+        const QSize s = item->sizeHint();
+        if (x > rect.x() && x + s.width() > rect.x() + rect.width())
+        {
+            x = rect.x();
+            y += rowHeight + gap;
+            rowHeight = 0;
+        }
+        if (apply) item->setGeometry(QRect(QPoint(x, y), s));
+        x += s.width() + gap;
+        rowHeight = qMax(rowHeight, s.height());
+    }
+    return y + rowHeight - rect.y();
 }

@@ -13,6 +13,7 @@ class FormulaCompletion : public QObject
 public:
     explicit FormulaCompletion(QPlainTextEdit *input, bool definition = false);
     bool hasVisiblePopup() const;
+    void hide();
     void setEnabled(bool enabled);
     void setProgrammerMode(bool programmer);
 
@@ -33,7 +34,6 @@ private:
     Token tokenAtCursor() const;
     void refresh();
     void insertCurrent(int entryIndex);
-    void hide();
     QPlainTextEdit *m_input;
     QCompleter *m_completer;
     QStandardItemModel *m_model;

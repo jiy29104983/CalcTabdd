@@ -3318,6 +3318,117 @@ private slots:
         QVERIFY(custom.result.ok);
         QCOMPARE(custom.result.value.text(), QStringLiteral("8"));
     }
+    void fullwidthPunctuationAndApproximateErrorWording()
+    {
+        struct Case { bool programmer; QString input; int pos; int len; QString text; };
+        const QVector<Case> cases = {
+            {false, QStringLiteral("（1+2）"), 0, 1, QStringLiteral("英文左括号")},
+            {false, QStringLiteral("(1+2）"), 4, 1, QStringLiteral("英文右括号")},
+            {false, QStringLiteral("1+2）"), 3, 1, QStringLiteral("英文右括号")},
+            {false, QStringLiteral("sin（1）"), 3, 1, QStringLiteral("英文左括号")},
+            {false, QStringLiteral("pow(2，3)"), 5, 1, QStringLiteral("英文逗号")},
+            {false, QStringLiteral("pow(2、3)"), 5, 1, QStringLiteral("英文逗号")},
+            {false, QStringLiteral("1，2"), 1, 1, QStringLiteral("英文逗号")},
+            {true, QStringLiteral("（0xFF）"), 0, 1, QStringLiteral("英文左括号")},
+            {true, QStringLiteral("(1+2）"), 4, 1, QStringLiteral("英文右括号")},
+            {true, QStringLiteral("1+2）"), 3, 1, QStringLiteral("英文右括号")},
+            {true, QStringLiteral("1，2"), 1, 1, QStringLiteral("全角标点")}
+        };
+        for (const auto &c : cases)
+        {
+            if (c.programmer)
+            {
+                const auto r = ProgrammerEngine::evaluate(c.input, {32, false});
+                QVERIFY(!r.ok);
+                QCOMPARE(r.error, CalculationError::Syntax);
+                QCOMPARE(r.errorPosition, c.pos);
+                QCOMPARE(r.errorLength, c.len);
+                QVERIFY2(r.text.contains(c.text), qPrintable(r.text));
+            }
+            else
+            {
+                const auto r = ExpressionEngine::evaluate(c.input);
+                QVERIFY(!r.ok);
+                QCOMPARE(r.error, CalculationError::Syntax);
+                QCOMPARE(r.errorPosition, c.pos);
+                QCOMPARE(r.errorLength, c.len);
+                QVERIFY2(r.text.contains(c.text), qPrintable(r.text));
+            }
+        }
+        const auto overflow = ExpressionEngine::evaluate(QStringLiteral("ln(1e400)"));
+        QVERIFY(!overflow.ok);
+        QVERIFY(!overflow.text.contains(QStringLiteral("double"), Qt::CaseInsensitive));
+        QVERIFY(overflow.text.contains(QStringLiteral("近似计算")));
+        const auto underflow = ExpressionEngine::evaluate(QStringLiteral("sin(1e-400)"));
+        QVERIFY(!underflow.ok);
+        QVERIFY(!underflow.text.contains(QStringLiteral("double"), Qt::CaseInsensitive));
+        QVERIFY(underflow.text.contains(QStringLiteral("近似计算")));
+    }
+    void customFormulaParameterErrorPositions()
+    {
+        CustomFormula formula;
+        QVERIFY(CustomFormula::parse(QStringLiteral("A=x+y"), formula).isEmpty());
+        QString out;
+        int pos = -1, len = 0;
+        QString err = formula.substitute(QStringLiteral("x=1\ny=abc"), out, &pos, &len);
+        QVERIFY(err.contains(QStringLiteral("数字值")));
+        QCOMPARE(pos, 6);
+        QCOMPARE(len, 3);
+
+        err = formula.substitute(QStringLiteral("x=\ny=2"), out, &pos, &len);
+        QVERIFY(err.contains(QStringLiteral("数字值")));
+        QCOMPARE(pos, 2);
+        QCOMPARE(len, 0);
+
+        err = formula.substitute(QStringLiteral("x=1 y=2"), out, &pos, &len);
+        QVERIFY(err.contains(QStringLiteral("每行只能填写一个参数")));
+        QCOMPARE(pos, 0);
+        QCOMPARE(len, 7);
+
+        err = formula.substitute(QStringLiteral("x=1\nz=2"), out, &pos, &len);
+        QVERIFY(err.contains(QStringLiteral("未知参数")));
+        QCOMPARE(pos, 4);
+        QCOMPARE(len, 3);
+
+        err = formula.substitute(QStringLiteral("x=1\nx=2\ny=3"), out, &pos, &len);
+        QVERIFY(err.contains(QStringLiteral("参数重复")));
+        QCOMPARE(pos, 4);
+        QCOMPARE(len, 3);
+
+        err = formula.substitute(QStringLiteral("x=1\ny=1e1000"), out, &pos, &len);
+        QVERIFY(err.contains(QStringLiteral("参数 y")));
+        QCOMPARE(pos, 6);
+        QCOMPARE(len, 6);
+
+        err = formula.substitute(QStringLiteral("x=1"), out, &pos, &len);
+        QVERIFY(err.contains(QStringLiteral("缺少参数")));
+        QCOMPARE(pos, -1);
+    }
+    void catalogSubstringAndProgrammerKeywords()
+    {
+        const auto matchNames = [](const QString &query, bool programmer) {
+            QStringList names;
+            for (const auto &entry : CalculationCatalog::entries(programmer))
+                if (entry.isCompletion() && entry.matches(query, true))
+                    names.append(entry.name);
+            return names;
+        };
+        const QStringList sinMatches = matchNames(QStringLiteral("sin"), false);
+        QVERIFY(sinMatches.contains(QStringLiteral("sin")));
+        QVERIFY(sinMatches.contains(QStringLiteral("asin")));
+        const QStringList tanMatches = matchNames(QStringLiteral("tan"), false);
+        QVERIFY(tanMatches.contains(QStringLiteral("tan")));
+        QVERIFY(tanMatches.contains(QStringLiteral("atan")));
+        QVERIFY(tanMatches.contains(QStringLiteral("atan2")));
+        // 单字符不启用子串包含匹配，避免 @p 匹配到 exp/hypot。
+        QCOMPARE(matchNames(QStringLiteral("p"), false), QStringList({QStringLiteral("pow"), QStringLiteral("pi")}));
+        QVERIFY(matchNames(QStringLiteral("not"), true).contains(QStringLiteral("~")));
+        QVERIFY(matchNames(QStringLiteral("非"), true).contains(QStringLiteral("~")));
+        QVERIFY(matchNames(QStringLiteral("shl"), true).contains(QStringLiteral("<<")));
+        QVERIFY(matchNames(QStringLiteral("sar"), true).contains(QStringLiteral(">>")));
+        QVERIFY(matchNames(QStringLiteral("lsr"), true).contains(QStringLiteral(">>>")));
+        QVERIFY(matchNames(QStringLiteral("ushr"), true).contains(QStringLiteral(">>>")));
+    }
 };
 int main(int argc, char **argv)
 {

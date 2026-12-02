@@ -13,7 +13,8 @@ public:
     QStringList parameters() const { return m_parameters; }
     QString parameterTemplate(const QString &previousInput = QString()) const;
     // 仅校验参数及生成代入式；数学运算留给明确提交后的 ExpressionEngine。
-    QString substitute(const QString &input, QString &expression) const;
+    QString substitute(const QString &input, QString &expression,
+                       int *errorPosition = nullptr, int *errorLength = nullptr) const;
 
 private:
     QString m_name;

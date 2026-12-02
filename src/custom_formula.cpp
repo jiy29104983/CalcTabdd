@@ -8,23 +8,46 @@ struct Assignment
 {
     QString name;
     QString value;
+    int linePosition;
+    int lineLength;
+    int valuePosition;
+    int valueLength;
 };
-QVector<Assignment> assignments(const QString &input, QString &error)
+QVector<Assignment> assignments(const QString &input, QString &error, int &errorPos, int &errorLen)
 {
     static const QRegularExpression assignment(QStringLiteral("\\A([A-Za-z_][A-Za-z0-9_]*)[ \\t]*=[ \\t]*([^=]*)\\z"));
     QVector<Assignment> values;
+    int offset = 0;
     const QStringList lines = input.split(QLatin1Char('\n'));
     for (int index = 0; index < lines.size(); ++index)
     {
-        const QString line = lines.at(index).trimmed();
-        if (line.isEmpty()) continue;
+        const QString &rawLine = lines.at(index);
+        const int lineStart = offset;
+        offset += rawLine.size() + 1;
+        int lead = 0;
+        while (lead < rawLine.size() && rawLine.at(lead).isSpace()) ++lead;
+        int tail = rawLine.size();
+        while (tail > lead && rawLine.at(tail - 1).isSpace()) --tail;
+        if (lead == tail) continue;
+        const QString line = rawLine.mid(lead, tail - lead);
         const auto match = assignment.match(line);
         if (!match.hasMatch())
         {
-            if (error.isEmpty()) error = QStringLiteral("第 %1 行：每行只能填写一个参数，格式为 名称=数字").arg(index + 1);
+            if (error.isEmpty())
+            {
+                error = QStringLiteral("第 %1 行：每行只能填写一个参数，格式为 名称=数字").arg(index + 1);
+                errorPos = lineStart + lead;
+                errorLen = tail - lead;
+            }
             continue;
         }
-        values.append({match.captured(1), match.captured(2).trimmed()});
+        const int valueStart = lineStart + lead + match.capturedStart(2);
+        const QString rawValue = match.captured(2);
+        int valueLead = 0;
+        while (valueLead < rawValue.size() && rawValue.at(valueLead).isSpace()) ++valueLead;
+        const QString trimmedValue = rawValue.trimmed();
+        values.append({match.captured(1), trimmedValue, lineStart + lead, tail - lead,
+                       trimmedValue.isEmpty() ? valueStart : valueStart + valueLead, trimmedValue.size()});
     }
     return values;
 }
@@ -55,29 +78,44 @@ QString CustomFormula::parse(const QString &definition, CustomFormula &formula)
 QString CustomFormula::parameterTemplate(const QString &previousInput) const
 {
     QString ignored;
+    int ignoredPos = -1, ignoredLen = 0;
     QMap<QString, QString> previous;
-    for (const auto &item : assignments(previousInput, ignored))
+    for (const auto &item : assignments(previousInput, ignored, ignoredPos, ignoredLen))
         if (!previous.contains(item.name)) previous.insert(item.name, item.value);
     QStringList lines;
     for (const auto &name : m_parameters) lines.append(name + QLatin1Char('=') + previous.value(name));
     return lines.join(QLatin1Char('\n'));
 }
 
-QString CustomFormula::substitute(const QString &input, QString &expression) const
+QString CustomFormula::substitute(const QString &input, QString &expression,
+                                  int *errorPosition, int *errorLength) const
 {
+    const auto reportError = [errorPosition, errorLength](const QString &message, int pos, int len) {
+        if (errorPosition) *errorPosition = pos;
+        if (errorLength) *errorLength = len;
+        return message;
+    };
+    if (errorPosition) *errorPosition = -1;
+    if (errorLength) *errorLength = 0;
     QString error;
-    const auto items = assignments(input, error);
-    if (!error.isEmpty()) return error;
+    int parseErrorPos = -1, parseErrorLen = 0;
+    const auto items = assignments(input, error, parseErrorPos, parseErrorLen);
+    if (!error.isEmpty()) return reportError(error, parseErrorPos, parseErrorLen);
     static const QRegularExpression numeric(QStringLiteral("\\A[+-]?(?:[0-9]+(?:\\.[0-9]*)?|\\.[0-9]+)(?:[eE][+-]?[0-9]+)?\\z"));
     QMap<QString, QString> values;
     for (const auto &item : items)
     {
-        if (!m_parameters.contains(item.name)) return QStringLiteral("未知参数：%1（名称区分大小写）").arg(item.name);
-        if (values.contains(item.name)) return QStringLiteral("参数重复：%1").arg(item.name);
+        if (!m_parameters.contains(item.name))
+            return reportError(QStringLiteral("未知参数：%1（名称区分大小写）").arg(item.name), item.linePosition, item.lineLength);
+        if (values.contains(item.name))
+            return reportError(QStringLiteral("参数重复：%1").arg(item.name), item.linePosition, item.lineLength);
         if (!numeric.match(item.value).hasMatch())
-            return QStringLiteral("请填写 %1 的数字值（支持正负号、小数和科学计数法）").arg(item.name);
+            return reportError(QStringLiteral("请填写 %1 的数字值（支持正负号、小数和科学计数法）").arg(item.name),
+                               item.valuePosition, item.valueLength);
         const auto checked = ExpressionEngine::evaluate(item.value);
-        if (!checked.ok) return QStringLiteral("参数 %1：%2").arg(item.name, checked.text);
+        if (!checked.ok)
+            return reportError(QStringLiteral("参数 %1：%2").arg(item.name, checked.text),
+                               item.valuePosition, item.valueLength);
         values.insert(item.name, item.value);
     }
     for (const auto &name : m_parameters)

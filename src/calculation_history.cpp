@@ -77,12 +77,15 @@ CalculationRecord CalculationHistory::calculate(const QString &expression)
     return record;
 }
 
-CalculationRecord CalculationHistory::calculateCustom(const QString &definition, const QString &input, QString &error)
+CalculationRecord CalculationHistory::calculateCustom(const QString &definition, const QString &input, QString &error,
+                                                      int *errorPosition, int *errorLength)
 {
+    if (errorPosition) *errorPosition = -1;
+    if (errorLength) *errorLength = 0;
     CustomFormula formula;
     error = CustomFormula::parse(definition, formula);
     QString expression;
-    if (error.isEmpty()) error = formula.substitute(input, expression);
+    if (error.isEmpty()) error = formula.substitute(input, expression, errorPosition, errorLength);
     if (!error.isEmpty()) return {};
     const QString parameterInput = input;
     calculate(expression);

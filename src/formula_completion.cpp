@@ -218,16 +218,31 @@ void FormulaCompletion::refresh()
     }
     m_model->clear();
     const auto &entries = CalculationCatalog::entries(m_programmer);
+    const QString needle = token.query.trimmed();
+    QVector<int> exactMatches, prefixMatches, otherMatches;
     for (int index = 0; index < entries.size(); ++index)
     {
         const auto &entry = entries.at(index);
-        if (!entry.isCompletion() || !entry.matches(token.query, true)) continue;
-        auto *item = new QStandardItem(QStringLiteral("[%1] %2 — %3\n示例：%4")
-            .arg(entry.category, entry.signature, entry.title, entry.example));
-        item->setData(index, EntryRole);
-        item->setData(m_programmer, ProgrammerRole);
-        item->setToolTip(entry.description);
-        m_model->appendRow(item);
+        if (!entry.isCompletion() || !entry.matches(needle, true)) continue;
+        if (!needle.isEmpty() && entry.name.compare(needle, Qt::CaseInsensitive) == 0)
+            exactMatches.append(index);
+        else if (needle.isEmpty() || entry.name.startsWith(needle, Qt::CaseInsensitive))
+            prefixMatches.append(index);
+        else
+            otherMatches.append(index);
+    }
+    for (const QVector<int> *group : {&exactMatches, &prefixMatches, &otherMatches})
+    {
+        for (int index : *group)
+        {
+            const auto &entry = entries.at(index);
+            auto *item = new QStandardItem(QStringLiteral("[%1] %2 — %3\n示例：%4")
+                .arg(entry.category, entry.signature, entry.title, entry.example));
+            item->setData(index, EntryRole);
+            item->setData(m_programmer, ProgrammerRole);
+            item->setToolTip(entry.description);
+            m_model->appendRow(item);
+        }
     }
     if (!m_model->rowCount())
     {

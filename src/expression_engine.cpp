@@ -46,7 +46,15 @@ public:
             if (m_position == m_text.size()) failHere(QStringLiteral("请输入公式"));
             const NumericValue value = expression();
             skipSpace();
-            if (m_position != m_text.size()) failHere(QStringLiteral("此处需要运算符，或存在多余字符"));
+            if (m_position != m_text.size())
+            {
+                const QChar extra = m_text.at(m_position);
+                if (extra == QChar(0xFF09))
+                    failHere(QStringLiteral("此处存在多余字符或全角右括号 ），请使用英文右括号 )"));
+                if (extra == QChar(0xFF0C) || extra == QChar(0x3001))
+                    failHere(QStringLiteral("请使用英文逗号 ,（仅用于函数参数分隔），不支持全角标点"));
+                failHere(QStringLiteral("此处需要运算符，或存在多余字符"));
+            }
             if (!m_parameters)
             {
                 result.value = value;
@@ -129,8 +137,8 @@ private:
         case NumericError::DivisionByZero: fail(QStringLiteral("除数不能为 0"), CalculationError::DivisionByZero, range);
         case NumericError::Overflow: fail(QStringLiteral("运算数值上溢"), CalculationError::Overflow, range);
         case NumericError::Underflow: fail(QStringLiteral("运算数值下溢，非零结果不能变为 0"), CalculationError::Underflow, range);
-        case NumericError::ConversionOverflow: fail(QStringLiteral("转换为 double 时数值上溢"), CalculationError::Overflow, range);
-        case NumericError::ConversionUnderflow: fail(QStringLiteral("转换为 double 时非零数值下溢为 0"), CalculationError::Underflow, range);
+        case NumericError::ConversionOverflow: fail(QStringLiteral("近似计算数值超出范围（上溢）"), CalculationError::Overflow, range);
+        case NumericError::ConversionUnderflow: fail(QStringLiteral("近似计算转换时非零数值下溢为 0"), CalculationError::Underflow, range);
         case NumericError::UnknownName: fail(QStringLiteral("未知函数或常量"), CalculationError::UnknownName, range);
         case NumericError::ArgumentCount: fail(QStringLiteral("函数参数数量不正确"), CalculationError::ArgumentCount, range);
         }
@@ -189,7 +197,12 @@ private:
         if (take(QLatin1Char('(')))
         {
             const NumericValue value = expression();
-            if (!take(QLatin1Char(')'))) failHere(QStringLiteral("缺少右括号 )"));
+            if (!take(QLatin1Char(')')))
+            {
+                if (m_position < m_text.size() && m_text.at(m_position) == QChar(0xFF09))
+                    failHere(QStringLiteral("请使用英文右括号 )，不支持全角括号 ）"));
+                failHere(QStringLiteral("缺少右括号 )"));
+            }
             return value;
         }
         skipSpace();
@@ -221,7 +234,12 @@ private:
             }
             if (minimum == 0)
                 fail(QStringLiteral("未知函数或常量：%1").arg(name), CalculationError::UnknownName, nameRange);
-            if (!take(QLatin1Char('('))) failHere(QStringLiteral("%1 函数缺少左括号 (").arg(name));
+            if (!take(QLatin1Char('(')))
+            {
+                if (m_position < m_text.size() && m_text.at(m_position) == QChar(0xFF08))
+                    failHere(QStringLiteral("%1 函数请使用英文左括号 (，不支持全角括号 （").arg(name));
+                failHere(QStringLiteral("%1 函数缺少左括号 (").arg(name));
+            }
             const QString expected = minimum == maximum ? QStringLiteral("%1 个参数").arg(minimum)
                 : QStringLiteral("%1 至 %2 个参数").arg(minimum).arg(maximum);
             QVector<Argument> arguments;
@@ -238,7 +256,14 @@ private:
                     const NumericValue value = expression();
                     arguments.append({value, rangeFrom(argumentStart)});
                 } while (take(QLatin1Char(',')));
-                if (!take(QLatin1Char(')'))) failHere(QStringLiteral("%1 函数缺少右括号 )").arg(name));
+                if (!take(QLatin1Char(')')))
+                {
+                    if (m_position < m_text.size() && (m_text.at(m_position) == QChar(0xFF0C) || m_text.at(m_position) == QChar(0x3001)))
+                        failHere(QStringLiteral("请使用英文逗号 , 分隔参数，不支持全角标点"));
+                    if (m_position < m_text.size() && m_text.at(m_position) == QChar(0xFF09))
+                        failHere(QStringLiteral("%1 函数请使用英文右括号 )，不支持全角括号 ）").arg(name));
+                    failHere(QStringLiteral("%1 函数缺少右括号 )").arg(name));
+                }
             }
             if (arguments.size() < minimum)
                 fail(QStringLiteral("%1 需要 %2，实际为 %3 个").arg(name, expected).arg(arguments.size()),
@@ -253,7 +278,19 @@ private:
             while (m_position < m_text.size() && isDigit(m_text.at(m_position))) { digits = true; ++m_position; }
         }
         if (!digits)
+        {
+            if (start < m_text.size())
+            {
+                const QChar ch = m_text.at(start);
+                if (ch == QChar(0xFF08))
+                    fail(QStringLiteral("请使用英文左括号 (，不支持全角括号 （"), CalculationError::Syntax, {start, 1});
+                if (ch == QChar(0xFF09))
+                    fail(QStringLiteral("请使用英文右括号 )，不支持全角括号 ）"), CalculationError::Syntax, {start, 1});
+                if (ch == QChar(0xFF0C) || ch == QChar(0x3001))
+                    fail(QStringLiteral("请使用英文逗号 ,，不支持全角标点"), CalculationError::Syntax, {start, 1});
+            }
             fail(QStringLiteral("此处需要数字、常量或函数"), CalculationError::Syntax, {start, start < m_text.size() ? 1 : 0});
+        }
         if (m_position < m_text.size() && m_text.at(m_position).toLower() == QLatin1Char('e'))
         {
             const int exponentStart = m_position++;

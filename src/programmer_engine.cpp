@@ -36,7 +36,14 @@ public:
             const Operand value = expression();
             checkLiteral(value);
             skipSpace();
-            if (m_position != m_text.size()) failHere(QStringLiteral("此处需要运算符，或存在多余字符"));
+            if (m_position != m_text.size())
+            {
+                if (current() == QChar(0xFF09))
+                    failHere(QStringLiteral("此处存在多余字符或全角右括号 ），请使用英文右括号 )"));
+                if (current() == QChar(0xFF0C) || current() == QChar(0x3001))
+                    failHere(QStringLiteral("程序员模式不支持全角标点或逗号分隔"));
+                failHere(QStringLiteral("此处需要运算符，或存在多余字符"));
+            }
             result.value = value.value;
             result.text = value.value.text();
             result.ok = true;
@@ -180,7 +187,12 @@ private:
             ++m_position;
             Operand value = expression();
             skipSpace();
-            if (current() != QLatin1Char(')')) failHere(QStringLiteral("缺少右括号 )"));
+            if (current() != QLatin1Char(')'))
+            {
+                if (current() == QChar(0xFF09))
+                    failHere(QStringLiteral("请使用英文右括号 )，不支持全角括号 ）"));
+                failHere(QStringLiteral("缺少右括号 )"));
+            }
             ++m_position;
             --m_depth;
             value.range = rangeFrom(start);
@@ -188,6 +200,12 @@ private:
         }
         if (current() == QLatin1Char('_'))
             failHere(QStringLiteral("_ 只能位于两个合法进制数字之间"));
+        if (current() == QChar(0xFF08))
+            failHere(QStringLiteral("请使用英文左括号 (，不支持全角括号 （"));
+        if (current() == QChar(0xFF09))
+            failHere(QStringLiteral("请使用英文右括号 )，不支持全角括号 ）"));
+        if (current() == QChar(0xFF0C) || current() == QChar(0x3001))
+            failHere(QStringLiteral("程序员模式不支持全角标点"));
         if (current().isLetter())
         {
             while (current().isLetterOrNumber() || current() == QLatin1Char('_')) ++m_position;

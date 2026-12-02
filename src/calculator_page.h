@@ -12,7 +12,9 @@ class QTimer;
 class FormulaCompletion;
 class QLabel;
 class ElidedLabel;
+class FormulaEdit;
 class QDialog;
+class QFrame;
 class QPushButton;
 class QToolButton;
 class QPlainTextEdit;
@@ -25,7 +27,7 @@ class CalculatorPage : public QWidget
 public:
     explicit CalculatorPage(QWidget *parent = nullptr);
     ~CalculatorPage() override;
-    QPlainTextEdit *input() const { return m_input; }
+    QPlainTextEdit *input() const;
     const CalculationHistory &history() const { return m_history; }
     bool programmerMode() const { return m_programmerMode && !m_defining; }
     void focusInput();
@@ -35,6 +37,7 @@ public slots:
     void submit();
 
 protected:
+    bool event(QEvent *event) override;
     bool eventFilter(QObject *object, QEvent *event) override;
     void keyPressEvent(QKeyEvent *event) override;
     void keyReleaseEvent(QKeyEvent *event) override;
@@ -48,7 +51,12 @@ private:
     bool dialogOpen() const;
     // 模态框或输入法组词期间挂起提交、模式切换与对话框入口。
     bool busy() const;
+    bool handlePageShortcut(QKeyEvent *key, bool execute);
     void applyDefinition();
+    void revertDefinition();
+    void clearParameters();
+    void updateParameterActionsUi();
+    void copyAnswer();
     void resetDefinitionEditor(const QString &text);
     bool hasPendingDefinition() const;
     enum class Mode { Normal, Custom, Programmer };
@@ -69,12 +77,14 @@ private:
     QComboBox *m_bitWidth = nullptr;
     QComboBox *m_integerType = nullptr;
     QWidget *m_definitionPanel = nullptr;
-    QPlainTextEdit *m_definitionInput = nullptr;
+    FormulaEdit *m_definitionInput = nullptr;
     FormulaCompletion *m_definitionCompletion = nullptr;
     QLabel *m_definitionStateBadge = nullptr;
     QLabel *m_definitionError = nullptr;
     QPushButton *m_applyDefinitionButton = nullptr;
+    QPushButton *m_revertDefinitionButton = nullptr;
     QWidget *m_parameterHeader = nullptr;
+    QPushButton *m_clearParametersButton = nullptr;
     bool m_defining = false;
     QLabel *m_historyBadge = nullptr;
     QToolButton *m_normalModeButton = nullptr;
@@ -87,9 +97,10 @@ private:
     void restoreSession(const CalculationSession &session);
     void requestSessionFile(bool restore);
     void scheduleSave();
-    bool saveSession();
+    bool saveSession(bool showSuccessStatus = false);
     void stopSaving();
-    void updateSessionStatus(const QString &error = QString());
+    void updateSessionStatus(const QString &error = QString(), bool transient = true);
+    void dismissSessionStatus();
     InputState captureInput() const;
     void restoreInput(const InputState &state);
     void recallHistory(bool older);
@@ -114,12 +125,15 @@ private:
     QToolButton *m_sessionButton = nullptr;
     QAction *m_saveNowAction = nullptr;
     QAction *m_stopSavingAction = nullptr;
+    QFrame *m_sessionStatusBar = nullptr;
     QLabel *m_sessionStatus = nullptr;
+    QToolButton *m_closeSessionStatus = nullptr;
+    QTimer *m_sessionStatusTimer = nullptr;
     QPointer<QDialog> m_sessionDialog;
     QTimer *m_saveTimer = nullptr;
     std::unique_ptr<CalculationSessionFile> m_sessionFile;
     bool m_sessionDirty = false;
-    QPlainTextEdit *m_input = nullptr;
+    FormulaEdit *m_input = nullptr;
     FormulaCompletion *m_completion = nullptr;
     QPointer<QWidget> m_editTarget;
     QScrollArea *m_scroll = nullptr;

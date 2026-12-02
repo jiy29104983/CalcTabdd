@@ -792,7 +792,9 @@ private slots:
         setProgrammerConfig(page, newWidth, newSigned);
         QCOMPARE(page.history().count(), 2);
         QCOMPARE(page.history().programmerAnswer(), answer);
-        QCOMPARE(page.findChild<QLabel *>(QStringLiteral("answerBadge"))->toolTip(), QStringLiteral("上次成功结果：ans = ") + expression);
+        const QString badgeTip = page.findChild<QLabel *>(QStringLiteral("answerBadge"))->toolTip();
+        QVERIFY(badgeTip.startsWith(QStringLiteral("上次成功结果：ans = ") + expression + QLatin1Char('\n')));
+        QVERIFY(badgeTip.contains(QStringLiteral("HEX  ") + answer.hexText()));
         QCOMPARE(page.input()->toPlainText(), QStringLiteral(" ans "));
         QCOMPARE(page.input()->textCursor().anchor(), 4);
         QCOMPARE(page.input()->textCursor().position(), 1);
@@ -4976,6 +4978,193 @@ private slots:
             QTest::qWait(30);
             QVERIFY(about->grab().save(directory + QStringLiteral("/about-dark.png")));
         }
+    }
+    void headerLayoutAnswerCopyAndSessionStatusBanner()
+    {
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        const QString path = directory.filePath(QStringLiteral("banner.calctabdd"));
+        CalculatorPage page;
+        page.resize(960, 760);
+        page.show();
+        QCoreApplication::processEvents();
+        auto *title = page.findChild<QLabel *>(QStringLiteral("calculatorTitle"));
+        auto *exportBtn = page.findChild<QWidget *>(QStringLiteral("exportHistoryButton"));
+        auto *helpBtn = page.findChild<QWidget *>(QStringLiteral("helpButton"));
+        auto *ansBadge = page.findChild<QLabel *>(QStringLiteral("answerBadge"));
+        auto *count = page.findChild<QLabel *>(QStringLiteral("recordCount"));
+        QVERIFY(title && exportBtn && helpBtn && ansBadge && count);
+        const int yTitle = title->mapTo(&page, QPoint(0, title->height() / 2)).y();
+        const int yHelp = helpBtn->mapTo(&page, QPoint(0, helpBtn->height() / 2)).y();
+        const int yAns = ansBadge->mapTo(&page, QPoint(0, ansBadge->height() / 2)).y();
+        QVERIFY(qAbs(yTitle - yHelp) <= 4);
+        QVERIFY(qAbs(yTitle - yAns) <= 4);
+        QVERIFY(exportBtn->mapTo(&page, QPoint()).x() >= title->mapTo(&page, QPoint(title->width(), 0)).x());
+        QVERIFY(ansBadge->mapTo(&page, QPoint(ansBadge->width(), 0)).x() <= count->mapTo(&page, QPoint()).x());
+
+        page.input()->setPlainText(QStringLiteral("sin(0)"));
+        page.submit();
+        QTest::mouseClick(ansBadge, Qt::LeftButton);
+        QCOMPARE(QApplication::clipboard()->text(), QStringLiteral("0"));
+        QVERIFY(page.findChild<QLabel *>(QStringLiteral("calculationStatus"))->text().contains(QStringLiteral("不保留原计算来源")));
+
+        page.findChild<QAction *>(QStringLiteral("programmerCalculationMode"))->trigger();
+        setProgrammerConfig(page, 16, true);
+        page.input()->setPlainText(QStringLiteral("-1"));
+        page.submit();
+        QVERIFY(ansBadge->toolTip().contains(QStringLiteral("HEX  0xFFFF")));
+        QVERIFY(ansBadge->toolTip().contains(QStringLiteral("16 位 · 有符号")));
+        QApplication::clipboard()->clear();
+        QTest::keyClick(page.input(), Qt::Key_C, Qt::ControlModifier | Qt::ShiftModifier);
+        QCOMPARE(QApplication::clipboard()->text(), QStringLiteral("-1"));
+
+        QVERIFY(selectSession(page, path, false));
+        auto *bar = page.findChild<QWidget *>(QStringLiteral("sessionStatusBar"));
+        auto *status = page.findChild<QLabel *>(QStringLiteral("sessionSaveStatus"));
+        auto *closeBtn = page.findChild<QToolButton *>(QStringLiteral("closeSessionStatusButton"));
+        auto *timer = page.findChild<QTimer *>(QStringLiteral("sessionStatusTimer"));
+        QVERIFY(bar && status && closeBtn && timer);
+        QVERIFY(bar->isVisible() && status->isVisible());
+        QVERIFY(!status->text().contains(QLatin1Char('\n')));
+        QVERIFY(timer->isActive());
+        timer->setInterval(1);
+        QTRY_VERIFY(!bar->isVisible());
+        // 自动保存草稿不再弹出已收起的成功提示。
+        page.input()->setPlainText(QStringLiteral("0x10+1"));
+        QTest::qWait(260);
+        QVERIFY(!bar->isVisible());
+        page.findChild<QAction *>(QStringLiteral("saveSessionNow"))->trigger();
+        QVERIFY(bar->isVisible());
+        QTest::mouseClick(closeBtn, Qt::LeftButton);
+        QVERIFY(!bar->isVisible());
+        // 外部修改导致的错误提示仍保持显示，不自动隐藏。
+        QFile file(path);
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        file.write("tampered");
+        file.close();
+        page.findChild<QAction *>(QStringLiteral("saveSessionNow"))->trigger();
+        QVERIFY(bar->isVisible());
+        QVERIFY(!timer->isActive());
+        QVERIFY(status->text().contains(QStringLiteral("外部修改")));
+    }
+    void pageShortcutsBracketMatchingAndElasticHeights()
+    {
+        CalculatorPage page;
+        prepare(page, QStringLiteral("((1+2)*3)"));
+        const int baseHeight = page.input()->height();
+        page.input()->setPlainText(QStringLiteral("1\n2\n3\n4"));
+        QTRY_VERIFY(page.input()->height() > baseHeight);
+        page.input()->setPlainText(QStringLiteral("((1+2)*3)"));
+        QTRY_COMPARE(page.input()->height(), baseHeight);
+
+        QTextCursor cursor = page.input()->textCursor();
+        cursor.setPosition(1); // 在第一个 '(' 之后
+        page.input()->setTextCursor(cursor);
+        QCOMPARE(page.input()->property("bracketFirst").toInt(), 0);
+        QCOMPARE(page.input()->property("bracketSecond").toInt(), 8);
+        QCOMPARE(page.input()->property("bracketMatched").toBool(), true);
+        QVERIFY(page.input()->extraSelections().isEmpty());
+
+        cursor.setPosition(6); // 在内层 ')' 之后
+        page.input()->setTextCursor(cursor);
+        QCOMPARE(page.input()->property("bracketFirst").toInt(), 5);
+        QCOMPARE(page.input()->property("bracketSecond").toInt(), 1);
+        QCOMPARE(page.input()->property("bracketMatched").toBool(), true);
+
+        page.input()->setPlainText(QStringLiteral("(1+2"));
+        cursor = page.input()->textCursor();
+        cursor.setPosition(1);
+        page.input()->setTextCursor(cursor);
+        QCOMPARE(page.input()->property("bracketFirst").toInt(), 0);
+        QCOMPARE(page.input()->property("bracketSecond").toInt(), -1);
+        QCOMPARE(page.input()->property("bracketMatched").toBool(), false);
+
+        QTest::keyClick(page.input(), Qt::Key_2, Qt::AltModifier);
+        auto *definition = page.findChild<QPlainTextEdit *>(QStringLiteral("currentCustomDefinition"));
+        QVERIFY(definition && definition->isVisible());
+        page.resize(400, 760);
+        const int shortDefHeight = definition->height();
+        definition->setPlainText(QStringLiteral("A=first_parameter+second_parameter+third_parameter+fourth_parameter"));
+        QTRY_VERIFY(definition->height() > shortDefHeight);
+
+        QTest::keyClick(definition, Qt::Key_3, Qt::AltModifier);
+        QVERIFY(page.programmerMode());
+        QTest::keyClick(page.input(), Qt::Key_F1);
+        auto *help = page.findChild<QDialog *>(QStringLiteral("calctabddHelpDialog"));
+        QVERIFY(help && help->isVisible());
+        QCOMPARE(help->findChild<QComboBox *>(QStringLiteral("helpMode"))->currentIndex(), 1);
+        help->close();
+        QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+        QTest::keyClick(page.input(), Qt::Key_1, Qt::AltModifier);
+        QVERIFY(!page.programmerMode());
+        QCOMPARE(page.input()->toPlainText(), QStringLiteral("(1+2"));
+    }
+    void customRevertClearParametersAndValidationHighlight()
+    {
+        CalculatorPage page;
+        prepare(page, QStringLiteral("10+20"));
+        page.findChild<QToolButton *>(QStringLiteral("customModeButton"))->click();
+        auto *definition = page.findChild<QPlainTextEdit *>(QStringLiteral("currentCustomDefinition"));
+        auto *revertBtn = page.findChild<QPushButton *>(QStringLiteral("revertDefinitionButton"));
+        QVERIFY(definition && revertBtn && revertBtn->isVisible());
+        QCOMPARE(revertBtn->text(), QStringLiteral("取消"));
+        revertBtn->click();
+        QVERIFY(!definition->isVisible());
+        QCOMPARE(page.input()->toPlainText(), QStringLiteral("10+20"));
+
+        QVERIFY(defineFormula(page, QStringLiteral("A=x+y")));
+        QVERIFY(!revertBtn->isVisible());
+        auto *clearParams = page.findChild<QPushButton *>(QStringLiteral("clearParametersButton"));
+        QVERIFY(clearParams && clearParams->isVisible() && !clearParams->isEnabled());
+
+        definition->setPlainText(QStringLiteral("A=x+y+1"));
+        QVERIFY(revertBtn->isVisible());
+        QCOMPARE(revertBtn->text(), QStringLiteral("还原"));
+        revertBtn->click();
+        QCOMPARE(definition->toPlainText(), QStringLiteral("A=x+y"));
+        QVERIFY(!revertBtn->isVisible());
+
+        page.input()->setPlainText(QStringLiteral("x=1\ny=abc"));
+        QVERIFY(clearParams->isEnabled());
+        page.submit();
+        QCOMPARE(page.history().count(), 0);
+        QCOMPARE(page.input()->extraSelections().size(), 1);
+        QCOMPARE(page.input()->extraSelections().first().cursor.selectedText(), QStringLiteral("abc"));
+        QCOMPARE(page.input()->textCursor().position(), 6);
+        QVERIFY(page.findChild<QLabel *>(QStringLiteral("calculationStatus"))->text().contains(QStringLiteral("第 2 行")));
+
+        clearParams->click();
+        QCOMPARE(page.input()->toPlainText(), QStringLiteral("x=\ny="));
+        QVERIFY(page.input()->extraSelections().isEmpty());
+        QVERIFY(!clearParams->isEnabled());
+        page.routeEdit(QStringLiteral("actionundo"));
+        QCOMPARE(page.input()->toPlainText(), QStringLiteral("x=1\ny=abc"));
+        QVERIFY(clearParams->isEnabled());
+    }
+    void completionRankingAndFullwidthErrorHighlight()
+    {
+        CalculatorPage page;
+        prepare(page, QStringLiteral("@sin"));
+        page.input()->moveCursor(QTextCursor::End);
+        QTRY_VERIFY(completion(page)->isVisible());
+        QCOMPARE(completion(page)->model()->rowCount(), 2);
+        QVERIFY(completion(page)->model()->index(0, 0).data().toString().contains(QStringLiteral("sin(")));
+        QVERIFY(completion(page)->model()->index(1, 0).data().toString().contains(QStringLiteral("asin(")));
+        QTest::keyClick(page.input(), Qt::Key_Escape);
+
+        page.findChild<QAction *>(QStringLiteral("programmerCalculationMode"))->trigger();
+        page.input()->setPlainText(QStringLiteral("0xFF @shl"));
+        page.input()->moveCursor(QTextCursor::End);
+        QTRY_VERIFY(completion(page)->isVisible());
+        QTest::keyClick(page.input(), Qt::Key_Return);
+        QCOMPARE(page.input()->toPlainText(), QStringLiteral("0xFF << "));
+
+        page.findChild<QAction *>(QStringLiteral("normalCalculationMode"))->trigger();
+        page.input()->setPlainText(QStringLiteral("pow(2，3)"));
+        page.submit();
+        QCOMPARE(page.input()->extraSelections().size(), 1);
+        QCOMPARE(page.input()->extraSelections().first().cursor.selectedText(), QStringLiteral("，"));
+        QVERIFY(page.findChild<QLabel *>(QStringLiteral("calculationStatus"))->text().contains(QStringLiteral("英文逗号")));
     }
 };
 QTEST_MAIN(PageTests)

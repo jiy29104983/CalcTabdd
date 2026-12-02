@@ -299,8 +299,9 @@ private slots:
         calculate(first, QStringLiteral("ans+1"));
         QCOMPARE(first.page()->findChild<QTextBrowser *>(QStringLiteral("recordResult"))->toPlainText(), QStringLiteral("= 1"));
         QCOMPARE(second.input()->toPlainText(), QStringLiteral("second draft"));
-        QCOMPARE(second.page()->findChild<QLabel *>(QStringLiteral("answerBadge"))->toolTip(),
-                 QStringLiteral("上次成功结果：ans = 9007199254740995"));
+        const QString secondTip = second.page()->findChild<QLabel *>(QStringLiteral("answerBadge"))->toolTip();
+        QVERIFY(secondTip.startsWith(QStringLiteral("上次成功结果：ans = 9007199254740995\n")));
+        QVERIFY(secondTip.contains(QStringLiteral("HEX  0x0020000000000003")));
         second.page()->findChild<QAction *>(QStringLiteral("normalCalculationMode"))->trigger();
         calculate(second, QStringLiteral("ans+1"));
         QCOMPARE(second.page()->findChildren<QTextBrowser *>(QStringLiteral("recordResult")).last()->toPlainText(), QStringLiteral("= 100"));
@@ -1738,6 +1739,45 @@ private slots:
         delete host;
         QCoreApplication::processEvents();
         QVERIFY(page.isNull());
+    }
+    void pageModeAndHelpShortcutsOverrideHostBindings()
+    {
+        Host host;
+        auto *hostAlt1 = new QAction(QStringLiteral("HostFold1"), &host);
+        hostAlt1->setShortcut(QKeySequence(Qt::ALT + Qt::Key_1));
+        int hostAlt1Calls = 0;
+        connect(hostAlt1, &QAction::triggered, &host, [&]() { ++hostAlt1Calls; });
+        host.addAction(hostAlt1);
+
+        QCOMPARE(initialize(host), 0);
+        host.openAction()->trigger();
+        auto *native = qobject_cast<QsciScintilla *>(host.tabs->currentWidget());
+        QVERIFY(native);
+        host.activateWindow();
+        host.input()->setFocus();
+        QTRY_VERIFY(host.input()->hasFocus());
+
+        QTest::keyClick(host.input(), Qt::Key_3, Qt::AltModifier);
+        QCOMPARE(hostAlt1Calls, 0);
+        QVERIFY(host.page()->findChild<QToolButton *>(QStringLiteral("programmerModeButton"))->isChecked());
+
+        QTest::keyClick(host.input(), Qt::Key_1, Qt::AltModifier);
+        QCOMPARE(hostAlt1Calls, 0);
+        QVERIFY(host.page()->findChild<QToolButton *>(QStringLiteral("normalModeButton"))->isChecked());
+
+        QTest::keyClick(host.input(), Qt::Key_F1);
+        QPointer<QDialog> help = host.findChild<QDialog *>(QStringLiteral("calctabddHelpDialog"));
+        QVERIFY(help && help->isVisible());
+        help->close();
+        QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+
+        host.tabs->setCurrentWidget(host.ordinary);
+        host.ordinary->setFocus();
+        QTRY_VERIFY(host.ordinary->hasFocus());
+        QTest::keyClick(host.ordinary, Qt::Key_1, Qt::AltModifier);
+        QCOMPARE(hostAlt1Calls, 1);
+        host.tabs->setCurrentWidget(native);
+        QTRY_VERIFY(host.input()->hasFocus());
     }
 };
 QTEST_MAIN(PluginTests)
