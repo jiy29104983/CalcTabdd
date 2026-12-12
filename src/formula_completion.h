@@ -42,6 +42,5 @@ private:
     bool m_enabled = true;
     bool m_composing = false;
     bool m_inserting = false;
-    QString m_dismissedText;
     int m_dismissedPosition = -1;
 };

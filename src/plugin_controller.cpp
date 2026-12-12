@@ -105,6 +105,8 @@ void PluginController::openCalculator()
         return;
     }
     if (m_editor) disconnect(m_editor, &QObject::destroyed, this, nullptr);
+    // 旧标签可能还在等待 deleteLater，菜单和关闭信号必须属于新页面。
+    m_tabMenu.clear();
     m_editor = editor;
     m_page = new CalculatorPage(editor);
     m_page->setGeometry(editor->rect());
@@ -250,8 +252,9 @@ void PluginController::showTabMenu(const QPoint &position)
         m_tabMenu->addSeparator();
         auto *close = m_tabMenu->addAction(QStringLiteral("关闭计算器"));
         close->setObjectName(QStringLiteral("calctabddCloseTab"));
-        connect(close, &QAction::triggered, this, [this]() {
-            if (!m_tabs || !m_editor || !m_tabBar) return;
+        connect(close, &QAction::triggered, m_page, &CalculatorPage::requestClose);
+        connect(m_page, &CalculatorPage::closeRequested, this, [this, page = m_page]() {
+            if (page != m_page || !m_tabs || !m_editor || !m_tabBar) return;
             const int index = m_tabs->indexOf(m_editor);
             // 沿用宿主已连接的关闭信号，保留其文档登记与生命周期处理。
             if (index >= 0) emit m_tabBar->tabCloseRequested(index);

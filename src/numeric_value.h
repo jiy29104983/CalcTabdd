@@ -33,8 +33,7 @@ public:
     static NumericStatus function(const QString &name, const QVector<NumericValue> &arguments, NumericValue &output);
     static int minimumArgumentCount(const QString &name);
     static int maximumArgumentCount(const QString &name);
-    // 补全模板使用最少参数；旧函数名单用于自定义公式名称兼容。
-    static int argumentCount(const QString &name);
+    // 旧函数名单用于自定义公式名称兼容。
     static bool isLegacyFunction(const QString &name);
     // 有限非零次正规数可接受；成功同时更新两输出，失败都保持。
     NumericStatus toBinary(double &output, bool &changed) const;

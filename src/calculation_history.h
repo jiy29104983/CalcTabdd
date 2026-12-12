@@ -3,6 +3,7 @@
 #include "expression_engine.h"
 #include "programmer_value.h"
 #include <QVector>
+#include <memory>
 
 struct CalculationRecord
 {
@@ -46,9 +47,22 @@ public:
     int count() const { return m_records.size(); }
     const NumericValue &answer() const { return m_answer; }
     const ProgrammerValue &programmerAnswer() const { return m_programmerAnswer; }
-    bool hasProgrammerRecords() const;
 
 private:
+    friend class CalculationSessionFile;
+    // 只追加的同一条历史可复用此前保存的前缀。弱引用不会使下一次追加复制整份历史。
+    struct Sequence {};
+    struct Checkpoint
+    {
+        std::weak_ptr<Sequence> sequence;
+        int count = 0;
+        NumericValue answer;
+        ProgrammerValue programmerAnswer;
+    };
+    Checkpoint checkpoint() const { return {m_sequence, count(), m_answer, m_programmerAnswer}; }
+    bool validateAppend(const Checkpoint &prefix) const;
+    void append(const CalculationRecord &record);
+    std::shared_ptr<Sequence> m_sequence = std::make_shared<Sequence>();
     QVector<CalculationRecord> m_records;
     NumericValue m_answer;
     ProgrammerValue m_programmerAnswer;

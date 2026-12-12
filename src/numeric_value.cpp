@@ -259,7 +259,17 @@ NumericStatus NumericValue::operate(char operation, const NumericValue &left, co
     case '*': value = a * b; nonzero = a != 0 && b != 0; break;
     case '/': value = a / b; nonzero = a != 0; break;
     case '%': value = std::fmod(a, b); break;
-    case '^': value = std::pow(a, b); nonzero = a != 0; break;
+    case '^':
+        value = std::pow(a, b);
+        // 超过 2^53 的奇数转成 binary64 会丢失奇偶性。用原十进制个位决定符号，含 -0。
+        if (std::signbit(a) && !right.m_isBinary)
+        {
+            const auto &power = right.m_decimal;
+            const bool odd = power.exponent() == 0 && (power.coefficient().back() - '0') % 2 != 0;
+            value = std::copysign(value, odd ? -1.0 : 1.0);
+        }
+        nonzero = a != 0;
+        break;
     default: return {NumericError::Syntax};
     }
     return finishBinary(value, sources, nonzero || environment.underflow(), output);
@@ -282,8 +292,6 @@ int NumericValue::maximumArgumentCount(const QString &name)
     if (name == QStringLiteral("round") || name == QStringLiteral("log")) return 2;
     return minimumArgumentCount(name);
 }
-
-int NumericValue::argumentCount(const QString &name) { return minimumArgumentCount(name); }
 
 bool NumericValue::isLegacyFunction(const QString &name)
 {
@@ -339,8 +347,8 @@ NumericStatus NumericValue::function(const QString &name, const QVector<NumericV
         return value.m_isBinary ? value.m_binary == 1 : DecimalValue::compare(value.m_decimal, one) == 0;
     };
     if (name == QStringLiteral("sqrt") && first.isNegative() && !first.isZero()) return {NumericError::Domain, 0};
-    if ((name == QStringLiteral("ln") || name == QStringLiteral("log") || name == QStringLiteral("log2"))
-        && (first.isNegative() || first.isZero())) return {NumericError::Domain, 0};
+    const bool logarithm = name == QStringLiteral("ln") || name == QStringLiteral("log") || name == QStringLiteral("log2");
+    if (logarithm && (first.isNegative() || first.isZero())) return {NumericError::Domain, 0};
     if (name == QStringLiteral("log") && count == 2)
     {
         const auto &base = arguments.at(1);
@@ -418,32 +426,30 @@ NumericStatus NumericValue::function(const QString &name, const QVector<NumericV
     else if (name == QStringLiteral("hypot")) { value = std::hypot(a, b); nonzero = a != 0 || b != 0; }
     else if (name == QStringLiteral("rad")) { value = a * (std::acos(-1.0) / 180.0); nonzero = a != 0; }
     else if (name == QStringLiteral("deg")) { value = a * (180.0 / std::acos(-1.0)); nonzero = a != 0; }
-    else if (name == QStringLiteral("ln")) value = std::log(a);
-    else if (name == QStringLiteral("log2")) value = std::log2(a);
-    else if (name == QStringLiteral("log") && count == 1) value = std::log10(a);
-    else if (name == QStringLiteral("log"))
+    else if (logarithm)
     {
-        // 十进制底数接近 1 时不能先转成 binary64 的 1 再除以 log(1)。
-        const auto logarithm = [&one, &sources](const NumericValue &input, double converted, double &result) {
-            if (!input.m_isBinary && converted >= 0.5 && converted <= 1.5)
+        // 真数或底数接近 1 时先用十进制作差，避免转成 binary64 后等于 1。
+        double logs[] = {a, b};
+        for (int i = 0; i < count; ++i)
+        {
+            const auto &input = arguments.at(i);
+            double &x = logs[i];
+            if (!input.m_isBinary && x >= 0.5 && x <= 1.5)
             {
                 DecimalValue difference;
-                auto checked = decimalStatus(DecimalValue::subtract(input.m_decimal, one, difference));
-                if (!checked.ok()) return checked;
-                double delta = 0;
-                checked = convert(NumericValue(difference), -1, delta, sources);
-                if (!checked.ok()) return checked;
-                result = std::log1p(delta);
+                status = decimalStatus(DecimalValue::subtract(input.m_decimal, one, difference));
+                if (!status.ok()) return {status.error, i};
+                status = convert(NumericValue(difference), i, x, sources);
+                if (!status.ok()) return status;
+                x = std::log1p(x);
+                if (count == 1 && name != QStringLiteral("ln"))
+                    x /= std::log(name == QStringLiteral("log2") ? 2.0 : 10.0);
             }
-            else result = std::log(converted);
-            return NumericStatus{};
-        };
-        double numerator = 0, denominator = 0;
-        status = logarithm(first, a, numerator);
-        if (!status.ok()) return {status.error, 0};
-        status = logarithm(arguments.at(1), b, denominator);
-        if (!status.ok()) return {status.error, 1};
-        value = numerator / denominator;
+            else if (name == QStringLiteral("log2")) x = std::log2(x);
+            else if (name == QStringLiteral("log") && count == 1) x = std::log10(x);
+            else x = std::log(x);
+        }
+        value = count == 1 ? logs[0] : logs[0] / logs[1];
         nonzero = !equalsOne(first);
     }
     else if (name == QStringLiteral("exp")) { value = std::exp(a); nonzero = true; }

@@ -105,6 +105,10 @@ private slots:
         row("rad(1e308)", 1e308 * (pi / 180));
         row("log2(8)", 3); row("LOG2(0.5)", -1);
         row("log(8,2)", 3); row("log(8,0.5)", -3); row("log(1,2)", 0);
+        row("ln(1.00000000000000000001)", std::log1p(1e-20));
+        row("log2(0.99999999999999999999)", std::log1p(-1e-20) / std::log(2.0));
+        row("log(1.00000000000000000001)", std::log1p(1e-20) / std::log(10.0));
+        row("1/log(1.00000000000000000001)", std::log(10.0) / std::log1p(1e-20));
         row("log(1.00000000000000000001,1.00000000000000000001)", 1);
         row("log(2,1.00000000000000000001)", std::log(2.0) / std::log1p(1e-20));
         row("hypot(3,4)", 5); row("hypot(-3,-4)", 5);
@@ -232,7 +236,8 @@ private slots:
         }
         for (const auto &formula : {QStringLiteral("round(-1e-300+sin(0),-999)"), QStringLiteral("trunc(-0.5+sin(0))"),
              QStringLiteral("asin(-0)"), QStringLiteral("atan(-0)"), QStringLiteral("rad(-0)"), QStringLiteral("deg(-0)"),
-             QStringLiteral("atan2(-0,1)"), QStringLiteral("min(-0,sin(0),0)")})
+             QStringLiteral("atan2(-0,1)"), QStringLiteral("min(-0,sin(0),0)"),
+             QStringLiteral("(-sin(0))^9007199254740993")})
         {
             const auto result = ExpressionEngine::evaluate(formula);
             QVERIFY2(result.ok, qPrintable(formula + result.text));
@@ -1512,6 +1517,11 @@ private slots:
         row("sqrt(0.02)", "0.1414213562373095", true, A | C);
         row("0.5+sin(0)", "0.5", true, A); row("0.1+sin(0)", "0.1", true, A | C);
         row("9007199254740993+sin(0)", "9007199254740992", true, A | C);
+        row("(-cos(0))^9007199254740993", "-1", true, A | C);
+        row("pow(-cos(0),-9007199254740993)", "-1", true, A | C);
+        row("(-cos(0))^9007199254740994", "1", true, A);
+        row("(-cos(0))^1e20", "1", true, A);
+        row("ln(1.00000000000000000001)*1e20", "1", true, A | C);
         row("floor(1/3)", "0", false, R); row("sqrt(floor(1/3))", "0", false, R);
         row("max(1,1/3)", "1", false, R); row("min(1,pi)", "1", true, A);
         row("max(4,pi)", "4", true, A); row("pi-pi", "0", true, A); row("sin(0)*0", "0", true, A);
@@ -2880,6 +2890,33 @@ private slots:
         }
         else QVERIFY(text.contains(QStringLiteral("[01]\n") + expression + QStringLiteral("\n无法计算：")));
     }
+    void exportProtectsSessionAndLockFiles()
+    {
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        for (const QString &name : {QStringLiteral("active.txt"), QStringLiteral("saved.CalcTabdd")})
+        {
+            const QString path = directory.filePath(name);
+            const QString lock = path + QStringLiteral(".lock");
+            CalculationSession session;
+            session.history.calculate(QStringLiteral("6*7"));
+            {
+                CalculationSessionFile owner;
+                QVERIFY(owner.create(path, session).isEmpty());
+                const auto saved = savedSessionBytes(path);
+                const auto locked = savedSessionBytes(lock);
+                QVERIFY(!CalculationExport::writeFile(directory.filePath(QStringLiteral("./") + name), "TXT").isEmpty());
+                QVERIFY(!CalculationExport::writeFile(lock, "TXT").isEmpty());
+                QCOMPARE(savedSessionBytes(path), saved);
+                QCOMPARE(savedSessionBytes(lock), locked);
+                QVERIFY(owner.save(session).isEmpty());
+            }
+            if (name.endsWith(QStringLiteral(".txt")))
+                QVERIFY(CalculationExport::writeFile(path, "TXT").isEmpty());
+            else
+                QVERIFY(!CalculationExport::writeFile(path, "TXT").isEmpty());
+        }
+    }
     void exportWritesUtf8AndReplacesCompleteFile()
     {
         QTemporaryDir directory;
@@ -3401,7 +3438,8 @@ private slots:
         QCOMPARE(len, 6);
 
         err = formula.substitute(QStringLiteral("x=1"), out, &pos, &len);
-        QVERIFY(err.contains(QStringLiteral("缺少参数")));
+        QVERIFY(err.contains(QStringLiteral("缺少参数：y")));
+        QVERIFY(err.contains(QStringLiteral("y=数字")));
         QCOMPARE(pos, -1);
     }
     void catalogSubstringAndProgrammerKeywords()
@@ -3428,6 +3466,131 @@ private slots:
         QVERIFY(matchNames(QStringLiteral("sar"), true).contains(QStringLiteral(">>")));
         QVERIFY(matchNames(QStringLiteral("lsr"), true).contains(QStringLiteral(">>>")));
         QVERIFY(matchNames(QStringLiteral("ushr"), true).contains(QStringLiteral(">>>")));
+    }
+    void appendSessionHistoryMatchesFullEncoding()
+    {
+        QTemporaryDir directory;
+        const QString path = directory.filePath(QStringLiteral("append.calctabdd"));
+        CalculationSession session;
+        {
+            CalculationSessionFile file;
+            QVERIFY(file.create(path, session).isEmpty());
+            session.history.calculate(QStringLiteral("-0"));
+            QVERIFY(file.save(session).isEmpty());
+            QCOMPARE(savedSessionBytes(path), SessionFormat::encode(session));
+            QVERIFY(session.history.records().isDetached()); // 文件缓存不能强制下一次追加复制整个 QVector。
+            for (int i = 0; i < 12; ++i)
+            {
+                session.history.calculate(QStringLiteral("ans+1/3"));
+                session.history.calculateProgrammer(QStringLiteral("0xFF+1"), {8, false});
+                QString error;
+                session.history.calculateCustom(QStringLiteral("S=x+ans"), QStringLiteral("x=-2"), error);
+                QVERIFY(error.isEmpty());
+                session.history.calculate(QStringLiteral("引号\"\n    \"records\": [\n    ]"));
+                session.history.calculateProgrammer(QStringLiteral("1/0"), {16, true});
+                QVERIFY(file.save(session).isEmpty());
+                QCOMPARE(savedSessionBytes(path), SessionFormat::encode(session));
+                QVERIFY(session.history.records().isDetached());
+            }
+        }
+        CalculationSessionFile file;
+        QVERIFY(file.load(path, session).isEmpty());
+        session.history.calculate(QStringLiteral("ans+2"));
+        QVERIFY(file.save(session).isEmpty());
+        QCOMPARE(savedSessionBytes(path), SessionFormat::encode(session));
+        // 保存的分支已销毁，原分支以相同编号和数值、不同公式继续追加。
+        {
+            CalculationSession branch = session;
+            branch.history.calculate(QStringLiteral("6*7"));
+            QVERIFY(file.save(branch).isEmpty());
+            QCOMPARE(savedSessionBytes(path), SessionFormat::encode(branch));
+        }
+        session.history.calculate(QStringLiteral("42"));
+        session.history.calculate(QStringLiteral("ans+1"));
+        QVERIFY(file.save(session).isEmpty());
+        QCOMPARE(savedSessionBytes(path), SessionFormat::encode(session));
+
+        auto records = session.history.records();
+        records[0].expression = QStringLiteral("0*-1");
+        QVERIFY(session.history.restoreRecords(records));
+        session.history.calculate(QStringLiteral("1"));
+        QVERIFY(file.save(session).isEmpty());
+        QCOMPARE(savedSessionBytes(path), SessionFormat::encode(session));
+        session.history.clear();
+        for (int i = 0; i < records.size() + 2; ++i) session.history.calculate(QString::number(i));
+        QVERIFY(file.save(session).isEmpty());
+        QCOMPARE(savedSessionBytes(path), SessionFormat::encode(session));
+    }
+    void rejectedAppendKeepsPreviousSnapshot()
+    {
+        QTemporaryDir directory;
+        const QString path = directory.filePath(QStringLiteral("retry-append.calctabdd"));
+        CalculationSession session;
+        session.history.calculate(QStringLiteral("42"));
+        CalculationSessionFile file;
+        QVERIFY(file.create(path, session).isEmpty());
+        const auto original = savedSessionBytes(path);
+        session.history.calculate(QStringLiteral("ans+1"));
+        session.input.position = 1;
+        QVERIFY(!file.save(session).isEmpty());
+        QVERIFY(!file.capacityExceeded());
+        QCOMPARE(savedSessionBytes(path), original);
+        session.input = {};
+        QFile external(path);
+        QVERIFY(external.open(QIODevice::WriteOnly));
+        QCOMPARE(external.write("edited"), qint64(6));
+        external.close();
+        QVERIFY(!file.save(session).isEmpty());
+        QVERIFY(!file.capacityExceeded());
+        QCOMPARE(savedSessionBytes(path), QByteArray("edited"));
+        QVERIFY(external.open(QIODevice::WriteOnly));
+        QCOMPARE(external.write(original), qint64(original.size()));
+        external.close();
+        session.history.calculate(QStringLiteral("ans+1"));
+        QVERIFY(file.save(session).isEmpty());
+        const auto valid = SessionFormat::encode(session);
+        QCOMPARE(savedSessionBytes(path), valid);
+        session.history.calculate(QString());
+        session.history.calculate(QStringLiteral("42"));
+        QVERIFY(!file.save(session).isEmpty());
+        QVERIFY(!file.capacityExceeded());
+        QCOMPARE(savedSessionBytes(path), valid);
+        // 赋值替换无效历史后可再次保存。即使记录数和末次结果相同也要更新前缀。
+        CalculationSession other;
+        for (int i = 0; i < 3; ++i) other.history.calculate(QStringLiteral("44"));
+        session = other;
+        QVERIFY(file.save(session).isEmpty());
+        QCOMPARE(savedSessionBytes(path), SessionFormat::encode(session));
+        other = {};
+        session.history.calculateProgrammer(QStringLiteral("1"), {7, false});
+        QVERIFY(!file.save(session).isEmpty());
+        QVERIFY(!file.capacityExceeded());
+    }
+    void sessionCapacityReportsOnlyWriteLimits()
+    {
+        QTemporaryDir directory;
+        const QString path = directory.filePath(QStringLiteral("capacity.calctabdd"));
+        CalculationSession session;
+        for (int i = 0; i <= SessionFormat::maximumRecords; ++i) session.history.calculate(QStringLiteral("1"));
+        CalculationSessionFile file;
+        QVERIFY(!file.create(path, session).isEmpty());
+        QVERIFY(file.capacityExceeded());
+        QVERIFY(!QFileInfo::exists(path));
+        QVERIFY(!file.load(path, session).isEmpty());
+        QVERIFY(!file.capacityExceeded());
+        session.history.clear();
+        session.history.calculate(QStringLiteral("2"));
+        QVERIFY(file.create(path, session).isEmpty());
+        QVERIFY(!file.capacityExceeded());
+        session.history.calculate(QStringLiteral("3"));
+        const int available = SessionFormat::maximumBytes - SessionFormat::encode(session).size();
+        session.input.text = QString(available + 1, QLatin1Char('a'));
+        QVERIFY(!file.save(session).isEmpty());
+        QVERIFY(file.capacityExceeded());
+        session.input.text.chop(1);
+        QVERIFY(file.save(session).isEmpty());
+        QVERIFY(!file.capacityExceeded());
+        QCOMPARE(savedSessionBytes(path).size(), SessionFormat::maximumBytes);
     }
 };
 int main(int argc, char **argv)

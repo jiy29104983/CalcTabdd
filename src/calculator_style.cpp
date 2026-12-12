@@ -23,22 +23,6 @@ public:
         const bool compact = m_button->property("compact").toBool();
         m_button->setFixedHeight(compact ? qMax(28, metrics.height() + 10)
                                          : qMax(34, metrics.height() + 16));
-        if (m_button->objectName() == QStringLiteral("reuseFormula") ||
-            m_button->objectName() == QStringLiteral("recordActions"))
-        {
-            if (QWidget *parent = m_button->parentWidget())
-            {
-                auto *reuse = parent->findChild<QAbstractButton *>(QStringLiteral("reuseFormula"), Qt::FindDirectChildrenOnly);
-                auto *more = parent->findChild<QAbstractButton *>(QStringLiteral("recordActions"), Qt::FindDirectChildrenOnly);
-                if (reuse && more)
-                {
-                    const int width = qMax(metrics.horizontalAdvance(reuse->text()) + 26,
-                                           metrics.horizontalAdvance(more->text()) + 36);
-                    reuse->setFixedWidth(width);
-                    more->setFixedWidth(width);
-                }
-            }
-        }
     }
 protected:
     bool eventFilter(QObject *object, QEvent *event) override
@@ -50,12 +34,13 @@ private:
     QAbstractButton *m_button;
 };
 
-QColor blend(const QColor &base, const QColor &ink, int percent)
+}
+
+QColor CalculatorStyle::blend(const QColor &base, const QColor &ink, int percent)
 {
     return QColor((base.red() * (100 - percent) + ink.red() * percent) / 100,
                   (base.green() * (100 - percent) + ink.green() * percent) / 100,
                   (base.blue() * (100 - percent) + ink.blue() * percent) / 100);
-}
 }
 
 void CalculatorStyle::prepareButton(QAbstractButton *button)
@@ -89,10 +74,13 @@ QString CalculatorStyle::sheet(const QPalette &source, const QFont &font)
     const QColor text = colors.color(QPalette::Text);
     const QColor accent = colors.color(QPalette::Highlight);
     const bool dark = background.lightness() < 128;
+    const QColor accentInk = dark ? blend(accent, Qt::white, 40) : accent.darker(138);
+    const QColor canvas = dark ? blend(background, Qt::black, 16)
+                               : blend(blend(background, Qt::white, 52), accent, 3);
     // 所有控件共用同一组色值；颜色来自所属窗口，不设置全局应用样式。
     QString css = QStringLiteral(R"(
         QDialog, QLabel, QPushButton, QToolButton, QMenu, QLineEdit, QComboBox, QTabBar, QTextBrowser { font-size: @uiSize; }
-        QLabel#calculatorTitle { font-size: @titleSize; font-weight: bold; }
+        QLabel#calculatorTitle, QLabel#confirmationTitle { font-size: @titleSize; font-weight: bold; }
         RecordText#recordFormula { font-size: @formulaSize; }
         RecordText#recordResult[error="false"] { font-size: @resultSize; font-weight: bold; }
         QDialog, QWidget#calctabddPage { background: @window; color: @text; }
@@ -101,7 +89,7 @@ QString CalculatorStyle::sheet(const QPalette &source, const QFont &font)
         RecordText#recordBin, RecordText#recordOct { color: @text; background: transparent; border: none; padding: 0; margin: 0; }
         RecordText#recordSources { color: @muted; background: transparent; border: none; padding: 0; margin: 0; }
         QLabel#recordCount, QLabel#recordNumber,
-        QLabel#emptyHistory, QLabel#helpMatchCount, QLabel#clearSessionDetails,
+        QLabel#emptyHistory, QLabel#helpMatchCount, QLabel#confirmationDetails, QLabel#clearSessionDetails,
         QLabel#sessionSaveStatus, QLabel#programmerHint { color: @muted; }
         QFrame#sessionStatusBar { background: transparent; border-bottom: 1px solid @border; }
         QFrame#sessionStatusBar[error="true"] { border-bottom-color: @errorBorder; }
@@ -113,27 +101,27 @@ QString CalculatorStyle::sheet(const QPalette &source, const QFont &font)
         }
         QToolButton#closeSessionStatusButton:hover { background: @hover; border-color: @border; color: @text; }
         QToolButton#sessionButton[active="true"] { border-color: @accentBorder; background: @accentSoft; }
-        QLabel#recordCount { background: @hover; border-radius: 10px; padding: 3px 10px; font-size: @captionSize; }
+        QToolButton#sessionButton[error="true"] { color: @error; border-color: @errorBorder; background: @errorBackground; }
+        QLabel#recordCount, QLabel#inputHints, QLabel#submitShortcut {
+            color: @muted; font-size: @captionSize; padding: 2px 4px;
+        }
         QLabel#answerBadge {
-            background: @accentSoft; color: @text; border: 1px solid @accentBorder;
-            border-radius: 10px; padding: 3px 10px; font-size: @captionSize; font-weight: bold;
+            background: @accentSoft; color: @accentInk; border: 1px solid transparent;
+            border-radius: 6px; padding: 3px 10px; font-size: @captionSize; font-weight: bold;
         }
         QLabel#answerBadge:hover { border-color: @accent; }
         QLabel#recordNumber {
-            background: @hover; color: @muted; border-radius: 4px;
-            padding: 2px 7px; font-size: @captionSize; font-weight: bold;
+            color: @muted; padding: 1px 4px; font-size: @captionSize;
         }
         QLabel#recordModeBadge {
-            background: @accentSoft; color: @muted; border: 1px solid @accentBorder;
-            border-radius: 4px; padding: 1px 7px; font-size: @captionSize;
+            color: @accentInk; font-size: @captionSize; font-weight: bold; padding: 1px 0;
         }
         QLabel#recordStatusBadge {
             background: @errorBackground; color: @error; border: 1px solid @errorBorder;
             border-radius: 4px; padding: 1px 7px; font-size: @captionSize; font-weight: bold;
         }
         RecordText#recordCustomMeta {
-            background: @hover; color: @muted; border: none; border-radius: 4px;
-            padding: 3px 8px; font-size: @captionSize;
+            background: transparent; color: @muted; border: none; padding: 0; font-size: @captionSize;
         }
         QLabel#customDefinitionLabel, QLabel#parameterSectionLabel {
             color: @text; font-weight: bold; font-size: @captionSize;
@@ -150,20 +138,23 @@ QString CalculatorStyle::sheet(const QPalette &source, const QFont &font)
             border-radius: 4px; padding: 1px 8px; font-size: @captionSize;
         }
         QLabel#emptyHistory {
-            background: @card; color: @muted; border: 1px dashed @border;
-            border-radius: 10px; padding: 22px 20px;
+            color: @muted; padding: 18px 10px;
         }
         QFrame#calculatorHeader { background: @base; border-bottom: 1px solid @border; }
         QScrollArea#formulaComposerScroll { background: @base; border: none; }
         QFrame#formulaComposer { background: @base; border-top: 1px solid @border; }
-        QFrame#modeSwitcher { background: @hover; border: 1px solid @border; border-radius: 7px; }
-        QScrollArea#calculationHistory, QWidget#historyCanvas { background: @window; border: none; }
+        QFrame#modeSwitcher { background: @quietBg; border: none; border-radius: 7px; }
+        QScrollArea#calculationHistory, QWidget#historyCanvas { background: @canvas; border: none; }
         QFrame#calculationRecord {
-            background: @card; border: 1px solid @border;
-            border-left: 3px solid @accent; border-radius: 8px;
+            background: transparent; border: none; border-bottom: 1px solid @border; border-left: 3px solid transparent;
         }
+        QFrame#calculationRecord[latest="true"] {
+            background: @latest; border-left: 3px solid @accent; border-bottom-color: transparent; border-radius: 6px;
+        }
+        QFrame#calculationRecord[latest="true"] RecordText#recordResult[error="false"],
+        QFrame#calculationRecord[latest="true"] QLabel#recordNumber { color: @accentInk; }
         QFrame#calculationRecord[error="true"] {
-            background: @errorCard; border: 1px solid @errorBorder;
+            background: @errorCard; border: none;
             border-left: 3px solid @error; border-radius: 8px;
         }
         RecordText#recordResult[error="true"], QLabel#customDefinitionError { color: @error; }
@@ -179,20 +170,28 @@ QString CalculatorStyle::sheet(const QPalette &source, const QFont &font)
         QPushButton:hover, QToolButton:hover { background: @hover; border-color: @muted; }
         QPushButton:pressed, QToolButton:pressed { background: @pressed; }
         QPushButton:focus, QToolButton:focus { border-color: @accent; }
+        QFrame#calculatorHeader QPushButton, QFrame#calculatorHeader QToolButton,
         QPushButton[role="quiet"], QToolButton[role="quiet"] {
-            background: @quietBg; border: 1px solid @quietBorder; color: @muted;
+            background: transparent; border: 1px solid transparent; color: @muted;
         }
+        QFrame#calculatorHeader QPushButton:hover, QFrame#calculatorHeader QToolButton:hover,
         QPushButton[role="quiet"]:hover, QToolButton[role="quiet"]:hover {
-            background: @hover; border-color: @border; color: @text;
+            background: @hover; color: @text;
         }
+        QFrame#calculatorHeader QPushButton:disabled, QFrame#calculatorHeader QToolButton:disabled,
+        QPushButton[role="quiet"]:disabled, QToolButton[role="quiet"]:disabled { color: @disabled; }
+        QFrame#calculatorHeader QPushButton:focus, QFrame#calculatorHeader QToolButton:focus,
+        QPushButton[role="quiet"]:focus, QToolButton[role="quiet"]:focus { border-color: @accent; }
+        QPushButton#applyDefinitionButton:enabled { color: @accentInk; }
         QToolButton[modeSegment="true"] {
             background: transparent; color: @muted; border: 1px solid transparent;
-            border-radius: 5px; padding: 3px 12px; font-size: @captionSize;
+            border-radius: 5px; padding: 3px 9px; font-size: @captionSize;
         }
         QToolButton[modeSegment="true"]:hover { color: @text; background: @quietBg; }
         QToolButton[modeSegment="true"]:checked {
-            background: @base; color: @text; border: 1px solid @border; font-weight: bold;
+            background: @accentSoft; color: @accentInk; border: 1px solid transparent; font-weight: bold;
         }
+        QToolButton[modeSegment="true"]:focus { border-color: @accent; }
         QPushButton[role="primary"] {
             background: @accent; color: @accentText; border: 1px solid @accent; font-weight: bold;
         }
@@ -208,6 +207,7 @@ QString CalculatorStyle::sheet(const QPalette &source, const QFont &font)
             border-radius: 6px; padding: 7px 8px; selection-background-color: @accent; selection-color: @accentText;
         }
         QPlainTextEdit:focus, QLineEdit:focus, QTextBrowser:focus, QComboBox:focus { border-color: @accent; }
+        QComboBox { padding: 5px 8px; }
         QAbstractItemView { background: @base; color: @text; selection-background-color: @accent; selection-color: @accentText; }
         QAbstractItemView#formulaCompletionPopup { border: 1px solid @border; border-radius: 6px; padding: 4px; outline: none; }
         QAbstractItemView#formulaCompletionPopup::item { padding: 4px 6px; border-radius: 5px; }
@@ -254,9 +254,11 @@ QString CalculatorStyle::sheet(const QPalette &source, const QFont &font)
     css.replace(QStringLiteral("@warningBorder"), blend(base, warning, 36).name());
     css.replace(QStringLiteral("@warningText"), warning.name());
     css.replace(QStringLiteral("@quietBorder"), blend(background, text, dark ? 14 : 11).name());
-    css.replace(QStringLiteral("@quietBg"), blend(base, text, dark ? 4 : 3).name());
+    css.replace(QStringLiteral("@quietBg"), blend(base, text, dark ? 7 : 6).name());
     css.replace(QStringLiteral("@window"), background.name());
-    css.replace(QStringLiteral("@card"), (dark ? blend(base, text, 4) : base).name());
+    css.replace(QStringLiteral("@canvas"), canvas.name());
+    css.replace(QStringLiteral("@latest"), blend(canvas, accent, dark ? 15 : 9).name());
+    css.replace(QStringLiteral("@accentInk"), accentInk.name());
     css.replace(QStringLiteral("@base"), base.name());
     css.replace(QStringLiteral("@text"), text.name());
     css.replace(QStringLiteral("@border"), blend(background, text, dark ? 18 : 15).name());
@@ -298,13 +300,9 @@ int ButtonFlowLayout::count() const
 {
     return m_items.size();
 }
-QLayoutItem *itemAtHelper(const QList<QLayoutItem *> &items, int index)
-{
-    return items.value(index);
-}
 QLayoutItem *ButtonFlowLayout::itemAt(int index) const
 {
-    return itemAtHelper(m_items, index);
+    return m_items.value(index);
 }
 QLayoutItem *ButtonFlowLayout::takeAt(int index)
 {
@@ -315,225 +313,145 @@ QSize ButtonFlowLayout::minimumSize() const
 {
     QSize size;
     for (auto *item : m_items) size = size.expandedTo(item->minimumSize());
-    return size;
+    return size.grownBy(contentsMargins());
 }
 
 QSize ButtonFlowLayout::sizeHint() const
 {
     int width = 0;
     for (auto *item : m_items) width += item->sizeHint().width() + spacing();
-    return QSize(qMax(0, width - spacing()), minimumSize().height());
+    const auto margins = contentsMargins();
+    return QSize(qMax(0, width - spacing()) + margins.left() + margins.right(), minimumSize().height());
 }
 
 int ButtonFlowLayout::heightForWidth(int width) const
 {
-    return arrange(QRect(0, 0, width, 0), false);
+    const auto margins = contentsMargins();
+    const int available = qMax(1, width - margins.left() - margins.right());
+    return arrange(QRect(0, 0, available, 0), false) + margins.top() + margins.bottom();
 }
+
 void ButtonFlowLayout::setGeometry(const QRect &rect)
 {
     QLayout::setGeometry(rect);
-    arrange(rect, true);
+    arrange(rect.marginsRemoved(contentsMargins()), true);
 }
 
-int ButtonFlowLayout::arrange(const QRect &rect, bool apply) const
+static int arrangeButtons(const QList<QLayoutItem *> &items, const QRect &rect, int gap, bool apply)
 {
     int x = rect.x();
     int y = rect.y();
     int height = 0;
-    for (auto *item : m_items)
+    for (auto *item : items)
     {
         if (item->isEmpty()) continue;
         const QSize size = item->sizeHint();
         if (x > rect.x() && x + size.width() > rect.x() + rect.width())
         {
             x = rect.x();
-            y += height + spacing();
+            y += height + gap;
             height = 0;
         }
         if (apply) item->setGeometry(QRect(QPoint(x, y), size));
-        x += size.width() + spacing();
+        x += size.width() + gap;
         height = qMax(height, size.height());
     }
     return y + height - rect.y();
 }
 
-HeaderFlowLayout::HeaderFlowLayout(int leadingCount, int trailingCount)
-    : m_leading(leadingCount), m_trailing(trailingCount)
+int ButtonFlowLayout::arrange(const QRect &rect, bool apply) const
 {
-    setContentsMargins(0, 0, 0, 0);
-    setSpacing(8);
-}
-
-HeaderFlowLayout::~HeaderFlowLayout()
-{
-    while (auto *item = takeAt(0)) delete item;
-}
-
-void HeaderFlowLayout::addItem(QLayoutItem *item)
-{
-    m_items.append(item);
-}
-
-int HeaderFlowLayout::count() const
-{
-    return m_items.size();
-}
-
-QLayoutItem *HeaderFlowLayout::itemAt(int index) const
-{
-    return itemAtHelper(m_items, index);
-}
-
-QLayoutItem *HeaderFlowLayout::takeAt(int index)
-{
-    return index >= 0 && index < m_items.size() ? m_items.takeAt(index) : nullptr;
-}
-
-QSize HeaderFlowLayout::minimumSize() const
-{
-    QSize size;
-    for (auto *item : m_items) size = size.expandedTo(item->minimumSize());
-    int left = 0, top = 0, right = 0, bottom = 0;
-    getContentsMargins(&left, &top, &right, &bottom);
-    return size + QSize(left + right, top + bottom);
-}
-
-QSize HeaderFlowLayout::sizeHint() const
-{
-    int width = 0;
-    for (auto *item : m_items) width += item->sizeHint().width() + spacing();
-    int left = 0, top = 0, right = 0, bottom = 0;
-    getContentsMargins(&left, &top, &right, &bottom);
-    return QSize(qMax(0, width - spacing()) + left + right, minimumSize().height());
-}
-
-int HeaderFlowLayout::heightForWidth(int width) const
-{
-    int left = 0, top = 0, right = 0, bottom = 0;
-    getContentsMargins(&left, &top, &right, &bottom);
-    return arrange(QRect(0, 0, qMax(1, width - left - right), 0), false) + top + bottom;
-}
-
-void HeaderFlowLayout::setGeometry(const QRect &rect)
-{
-    QLayout::setGeometry(rect);
-    int left = 0, top = 0, right = 0, bottom = 0;
-    getContentsMargins(&left, &top, &right, &bottom);
-    arrange(rect.adjusted(left, top, -right, -bottom), true);
+    if (m_rightStart < 0) return arrangeButtons(m_items, rect, spacing(), apply);
+    // 记录和定义的次要操作靠右。空间不足时整组移到下一行，避免挤占正文。
+    const auto before = m_items.mid(0, m_rightStart);
+    const auto after = m_items.mid(m_rightStart);
+    const int gap = spacing();
+    const auto width = [gap](const QList<QLayoutItem *> &items) {
+        int total = 0;
+        for (auto *item : items)
+            if (!item->isEmpty()) total += item->sizeHint().width() + gap;
+        return qMax(0, total - gap);
+    };
+    const int right = width(after);
+    const int first = arrangeButtons(before, rect, gap, apply);
+    const int offset = width(before) + gap + right > rect.width() ? first + gap : 0;
+    const int available = qMin(right, rect.width());
+    const QRect actions(rect.x() + rect.width() - available, rect.y() + offset, available, 0);
+    return qMax(first, offset + arrangeButtons(after, actions, gap, apply));
 }
 
 int HeaderFlowLayout::arrange(const QRect &rect, bool apply) const
 {
-    if (m_items.size() < m_leading + m_trailing || m_leading < 1 || m_trailing < 2)
-        return 0;
-    QLayoutItem *titleItem = m_items.first();
-    QLayoutItem *ansItem = m_items.at(m_items.size() - 2);
-    QLayoutItem *countItem = m_items.last();
-    QList<QLayoutItem *> actionItems;
-    for (int i = m_leading; i < m_items.size() - m_trailing; ++i)
-        if (!m_items.at(i)->isEmpty()) actionItems.append(m_items.at(i));
-
+    if (m_items.size() < 3) return 0;
+    auto *title = m_items.first();
+    auto *ans = m_items.at(m_items.size() - 2);
+    auto *count = m_items.last();
     const int gap = spacing();
-    const int titleGap = gap * 2;
-    const QSize titleSize = titleItem->sizeHint();
-    const QSize ansSize = ansItem->sizeHint();
-    const QSize countSize = countItem->sizeHint();
+    QList<QLayoutItem *> actions;
     int actionsWidth = 0;
     int actionsHeight = 0;
-    for (QLayoutItem *item : actionItems)
+    for (int i = 1; i < m_items.size() - 2; ++i)
     {
-        const QSize s = item->sizeHint();
-        actionsWidth += s.width() + gap;
-        actionsHeight = qMax(actionsHeight, s.height());
+        auto *item = m_items.at(i);
+        if (item->isEmpty()) continue;
+        if (!actions.isEmpty()) actionsWidth += gap;
+        actions.append(item);
+        const QSize size = item->sizeHint();
+        actionsWidth += size.width();
+        actionsHeight = qMax(actionsHeight, size.height());
     }
-    if (!actionItems.isEmpty()) actionsWidth -= gap;
 
-    const int ansSample = ansItem->widget()
-        ? ansItem->widget()->fontMetrics().horizontalAdvance(QStringLiteral("ans = 000000000000")) + 24
-        : 160;
-    const int minSingleRow = titleSize.width() + titleGap + actionsWidth + titleGap
+    const QSize titleSize = title->sizeHint();
+    const QSize ansSize = ans->sizeHint();
+    const QSize countSize = count->sizeHint();
+    // 宽屏预留可读的 ans 空间；放不下时先把操作移到下方，极窄时再让标题独占一行。
+    const int ansSample = qMin(ansSize.width(), ans->widget()
+        ? ans->widget()->fontMetrics().horizontalAdvance(QStringLiteral("ans = 000000000000")) + 24
+        : ansSize.width());
+    const int groupGap = gap * 2;
+    const bool singleRow = rect.width() >= titleSize.width() + groupGap + actionsWidth + groupGap
         + ansSample + gap + countSize.width();
-
-    if (rect.width() >= minSingleRow)
-    {
-        const int rowHeight = qMax(qMax(titleSize.height(), actionsHeight),
-                                   qMax(ansSize.height(), countSize.height()));
-        int x = rect.x();
-        if (apply)
-            titleItem->setGeometry(QRect(x, rect.y() + (rowHeight - titleSize.height()) / 2,
-                                         titleSize.width(), titleSize.height()));
-        x += titleSize.width() + titleGap;
-        for (QLayoutItem *item : actionItems)
-        {
-            const QSize s = item->sizeHint();
-            if (apply)
-                item->setGeometry(QRect(x, rect.y() + (rowHeight - s.height()) / 2, s.width(), s.height()));
-            x += s.width() + gap;
-        }
-        const int actionsRight = actionItems.isEmpty() ? (rect.x() + titleSize.width()) : (x - gap);
-        const int countX = rect.x() + rect.width() - countSize.width();
-        if (apply)
-            countItem->setGeometry(QRect(countX, rect.y() + (rowHeight - countSize.height()) / 2,
-                                         countSize.width(), countSize.height()));
-        const int availableAns = qMax(0, (countX - gap) - (actionsRight + titleGap));
-        const int ansWidth = qMin(ansSize.width(), availableAns);
-        if (apply)
-            ansItem->setGeometry(QRect(countX - gap - ansWidth, rect.y() + (rowHeight - ansSize.height()) / 2,
-                                       ansWidth, ansSize.height()));
-        return rowHeight;
-    }
-
+    const bool separateTitle = !singleRow
+        && rect.width() < titleSize.width() + qMin(ansSize.width(), 64) + countSize.width() + 2 * gap;
     int y = rect.y();
-    const int minBadgeAns = qMin(ansSize.width(), 64);
-    if (titleSize.width() + gap + minBadgeAns + gap + countSize.width() <= rect.width())
+    int rowHeight = qMax(ansSize.height(), countSize.height());
+    if (separateTitle)
     {
-        const int row1Height = qMax(titleSize.height(), qMax(ansSize.height(), countSize.height()));
-        const int countX = rect.x() + rect.width() - countSize.width();
-        const int availableAns = qMax(0, countX - gap - (rect.x() + titleSize.width() + gap));
-        const int ansWidth = qMin(ansSize.width(), availableAns);
-        if (apply)
-        {
-            titleItem->setGeometry(QRect(rect.x(), y + (row1Height - titleSize.height()) / 2,
-                                         titleSize.width(), titleSize.height()));
-            ansItem->setGeometry(QRect(countX - gap - ansWidth, y + (row1Height - ansSize.height()) / 2,
-                                       ansWidth, ansSize.height()));
-            countItem->setGeometry(QRect(countX, y + (row1Height - countSize.height()) / 2,
-                                         countSize.width(), countSize.height()));
-        }
-        y += row1Height + gap;
-    }
-    else
-    {
-        if (apply)
-            titleItem->setGeometry(QRect(rect.x(), y, qMin(titleSize.width(), rect.width()), titleSize.height()));
+        if (apply) title->setGeometry(QRect(rect.x(), y, qMin(titleSize.width(), rect.width()), titleSize.height()));
         y += titleSize.height() + gap;
-        const int badgeHeight = qMax(ansSize.height(), countSize.height());
+    }
+    else rowHeight = qMax(rowHeight, titleSize.height());
+    if (singleRow) rowHeight = qMax(rowHeight, actionsHeight);
+
+    if (apply)
+    {
+        const auto place = [y, rowHeight](QLayoutItem *item, int x, int width) {
+            const int height = item->sizeHint().height();
+            item->setGeometry(QRect(x, y + (rowHeight - height) / 2, width, height));
+        };
+        int left = rect.x();
+        if (!separateTitle)
+        {
+            place(title, left, titleSize.width());
+            left += titleSize.width() + (singleRow ? groupGap : gap);
+        }
+        if (singleRow)
+        {
+            for (auto *item : actions)
+            {
+                const int width = item->sizeHint().width();
+                place(item, left, width);
+                left += width + gap;
+            }
+            if (!actions.isEmpty()) left += gap;
+        }
         const int countWidth = qMin(countSize.width(), rect.width());
         const int countX = rect.x() + rect.width() - countWidth;
-        const int ansWidth = qMin(ansSize.width(), qMax(0, countX - gap - rect.x()));
-        if (apply)
-        {
-            ansItem->setGeometry(QRect(rect.x(), y + (badgeHeight - ansSize.height()) / 2, ansWidth, ansSize.height()));
-            countItem->setGeometry(QRect(countX, y + (badgeHeight - countSize.height()) / 2,
-                                         countWidth, countSize.height()));
-        }
-        y += badgeHeight + gap;
+        const int ansWidth = qMin(ansSize.width(), qMax(0, countX - gap - left));
+        place(ans, separateTitle ? left : countX - gap - ansWidth, ansWidth);
+        place(count, countX, countWidth);
     }
-
-    int x = rect.x();
-    int rowHeight = 0;
-    for (QLayoutItem *item : actionItems)
-    {
-        const QSize s = item->sizeHint();
-        if (x > rect.x() && x + s.width() > rect.x() + rect.width())
-        {
-            x = rect.x();
-            y += rowHeight + gap;
-            rowHeight = 0;
-        }
-        if (apply) item->setGeometry(QRect(QPoint(x, y), s));
-        x += s.width() + gap;
-        rowHeight = qMax(rowHeight, s.height());
-    }
-    return y + rowHeight - rect.y();
+    if (singleRow) return rowHeight;
+    y += rowHeight + gap;
+    return y - rect.y() + arrangeButtons(actions, QRect(rect.x(), y, rect.width(), 0), gap, apply);
 }

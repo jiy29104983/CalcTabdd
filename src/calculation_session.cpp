@@ -158,11 +158,12 @@ QString readFile(const QString &path, QByteArray &bytes)
     return {};
 }
 
-QJsonArray recordsJson(const CalculationHistory &history)
+QJsonArray recordsJson(const CalculationHistory &history, int first = 0)
 {
     QJsonArray records;
-    for (const auto &entry : history.records())
+    for (int i = first; i < history.count(); ++i)
     {
+        const auto &entry = history.records().at(i);
         const auto &result = entry.result;
         QJsonObject record{
             {QStringLiteral("id"), QString::number(entry.id)},
@@ -341,13 +342,13 @@ void CalculationSessionFile::release()
     m_lock.reset();
     m_path.clear();
     m_savedBytes.clear();
-    m_hasCachedHistory = false;
-    m_cachedHistory = {};
+    m_prefix = {};
     m_cachedRecords = {};
 }
 
 QString CalculationSessionFile::acquire(const QString &path)
 {
+    m_capacityExceeded = false;
     if (m_lock) return QStringLiteral("当前文件已打开，请使用新的会话文件对象。");
     const QFileInfo info(path);
     const QString directory = info.dir().canonicalPath();
@@ -388,40 +389,62 @@ QString CalculationSessionFile::load(const QString &path, CalculationSession &se
     else
     {
         m_savedBytes = bytes;
-        m_cachedHistory = session.history;
+        m_prefix = session.history.checkpoint();
         m_cachedRecords = recordsField(QJsonDocument::fromJson(bytes).object().value(QStringLiteral("records")).toArray());
-        m_hasCachedHistory = true;
     }
     return error;
 }
 
 QString CalculationSessionFile::save(const CalculationSession &session)
 {
+    m_capacityExceeded = false;
     if (!m_lock || !m_lock->isLocked()) return QStringLiteral("本地保存尚未开启。");
-    const bool reuseHistory = m_hasCachedHistory
-        && session.history.count() == m_cachedHistory.count()
-        && session.history.records().constData() == m_cachedHistory.records().constData()
-        && session.history.answer() == m_cachedHistory.answer()
-        && session.history.programmerAnswer() == m_cachedHistory.programmerAnswer();
-    const QJsonArray records = reuseHistory ? QJsonArray() : recordsJson(session.history);
-    const QJsonObject root = sessionJson(session, records);
+    const auto &history = session.history;
+    if (history.count() > SessionFormat::maximumRecords)
+    {
+        m_capacityExceeded = true;
+        return QStringLiteral("会话超过 10000 条记录，未保存。");
+    }
+    const bool reuse = history.m_sequence && m_prefix.count > 0 && m_prefix.count <= history.count()
+        && m_prefix.sequence.lock() == history.m_sequence;
+    const QJsonArray records = recordsJson(history, reuse ? m_prefix.count : 0);
+    const QJsonObject root = sessionJson(session, reuse ? QJsonArray() : records);
     QByteArray bytes = QJsonDocument(root).toJson(QJsonDocument::Indented);
     CalculationSession checked;
     QString error;
-    if (reuseHistory)
+    QByteArray field;
+    if (reuse)
     {
+        field = m_cachedRecords;
+        if (!records.isEmpty())
+        {
+            // 两个非空数组都由 Qt 按相同层级缩进。仅用逗号连接原末条和新增首条。
+            const QByteArray tail = recordsField(records);
+            const int end = field.lastIndexOf('\n');
+            const int start = tail.indexOf('\n');
+            if (end < 0 || start < 0) return QStringLiteral("无法生成会话文件，原文件保持不变。");
+            field.truncate(end);
+            field += ',';
+            field.append(tail.constData() + start, tail.size() - start);
+        }
         // 预留字段与缓存片段都由同一 Qt JSON 编码器生成；用户字符串已转义，
         // 不会被识别为带真实换行和顶层缩进的字段。保留 version 4 原有字节版式。
         static const QByteArray placeholder = recordsField({});
         const int position = bytes.indexOf(placeholder);
         if (position < 0 || bytes.indexOf(placeholder, position + placeholder.size()) >= 0)
             return QStringLiteral("无法生成会话文件，原文件保持不变。");
-        if (qint64(bytes.size()) - placeholder.size() + m_cachedRecords.size() > SessionFormat::maximumBytes)
-            return QStringLiteral("会话文件超过 16 MiB，未载入。");
-        bytes.replace(position, placeholder.size(), m_cachedRecords);
-        checked.history = session.history;
-        if (!readSessionState(root, checked))
-            error = QStringLiteral("会话文件损坏或数据不一致，当前会话与原文件保持不变。");
+        bytes.replace(position, placeholder.size(), field);
+    }
+    if (bytes.size() > SessionFormat::maximumBytes)
+    {
+        m_capacityExceeded = true;
+        return QStringLiteral("会话文件超过 16 MiB，未保存。");
+    }
+    if (reuse)
+    {
+        checked.history = history;
+        if (!history.validateAppend(m_prefix) || !readSessionState(root, checked))
+            return QStringLiteral("会话文件损坏或数据不一致，当前会话与原文件保持不变。");
     }
     else error = SessionFormat::decode(bytes, checked);
     if (!error.isEmpty()) return error;
@@ -432,6 +455,7 @@ QString CalculationSessionFile::save(const CalculationSession &session)
         if (!error.isEmpty()) return error;
         if (current != m_savedBytes)
             return QStringLiteral("文件已被外部修改，未覆盖；请另存到新文件。");
+        if (bytes == m_savedBytes) return {};
     }
     else if (QFileInfo::exists(m_path) || QFileInfo(m_path).isSymLink())
         return QStringLiteral("文件已存在，未覆盖；请恢复该文件，或选择新的文件名。");
@@ -446,8 +470,7 @@ QString CalculationSessionFile::save(const CalculationSession &session)
     }
     if (!file.commit()) return QStringLiteral("无法提交会话文件：%1").arg(file.errorString());
     m_savedBytes = bytes;
-    m_cachedHistory = session.history;
-    if (!reuseHistory) m_cachedRecords = recordsField(records);
-    m_hasCachedHistory = true;
+    m_prefix = history.checkpoint();
+    m_cachedRecords = reuse ? field : recordsField(records);
     return {};
 }

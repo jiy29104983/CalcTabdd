@@ -7,6 +7,7 @@
 #include <QDialogButtonBox>
 #include <QEvent>
 #include <QHBoxLayout>
+#include <QFontMetrics>
 #include <QScopedValueRollback>
 #include <QLabel>
 #include <QLineEdit>
@@ -14,17 +15,11 @@
 #include <QScreen>
 #include <QTabWidget>
 #include <QTextBrowser>
+#include <QTextDocument>
 #include <QVBoxLayout>
 #include <functional>
 
 namespace {
-QColor blendColor(const QColor &a, const QColor &b, int percentB)
-{
-    return QColor((a.red() * (100 - percentB) + b.red() * percentB) / 100,
-                  (a.green() * (100 - percentB) + b.green() * percentB) / 100,
-                  (a.blue() * (100 - percentB) + b.blue() * percentB) / 100);
-}
-
 class InformationDialog : public QDialog
 {
 public:
@@ -33,6 +28,11 @@ public:
         setAttribute(Qt::WA_WindowPropagation, true);
         setPalette(owner->palette());
         applyPalette();
+    }
+    void fitToScreen(const QSize &preferred)
+    {
+        const QSize available = screen() ? screen()->availableGeometry().size() : QSize(1024, 768);
+        resize(preferred.boundedTo(available - QSize(40, 60)));
     }
     void setRefreshCallback(std::function<void()> callback)
     {
@@ -81,10 +81,10 @@ void showCalculatorHelp(QWidget *owner, bool programmer)
     dialog->setWindowTitle(QStringLiteral("CalcTabdd · 运算与精度帮助"));
     dialog->setModal(false);
     dialog->setAttribute(Qt::WA_DeleteOnClose);
-    const QSize available = owner->screen() ? owner->screen()->availableGeometry().size() : QSize(1024, 768);
-    dialog->resize(qMin(840, available.width() - 40), qMin(650, available.height() - 60));
+    const int line = dialog->fontMetrics().height();
+    dialog->fitToScreen(QSize(qMax(760, 42 * line), qMax(560, 32 * line)));
     auto *layout = new QVBoxLayout(dialog);
-    layout->setContentsMargins(22, 18, 22, 18);
+    layout->setContentsMargins(16, 16, 16, 12);
     layout->setSpacing(10);
     auto *mode = new QComboBox(dialog);
     mode->setObjectName(QStringLiteral("helpMode"));
@@ -92,17 +92,13 @@ void showCalculatorHelp(QWidget *owner, bool programmer)
     mode->addItem(QStringLiteral("普通／自定义计算"));
     mode->addItem(QStringLiteral("程序员"));
     mode->setCurrentIndex(programmer ? 1 : 0);
-    layout->addWidget(mode);
     auto *searchRow = new QHBoxLayout;
-    searchRow->setSpacing(10);
+    searchRow->addWidget(mode);
     auto *search = new QLineEdit(dialog);
     search->setObjectName(QStringLiteral("helpSearch"));
     search->setAccessibleName(QStringLiteral("搜索运算与精度"));
     search->setClearButtonEnabled(true);
     searchRow->addWidget(search, 1);
-    auto *count = new QLabel(dialog);
-    count->setObjectName(QStringLiteral("helpMatchCount"));
-    searchRow->addWidget(count);
     layout->addLayout(searchRow);
     auto *tabs = new QTabWidget(dialog);
     tabs->setObjectName(QStringLiteral("helpTabs"));
@@ -110,31 +106,43 @@ void showCalculatorHelp(QWidget *owner, bool programmer)
     operations->setObjectName(QStringLiteral("operationsHelp"));
     auto *precision = new QTextBrowser(tabs);
     precision->setObjectName(QStringLiteral("precisionHelp"));
+    for (auto *browser : {operations, precision})
+    {
+        browser->setStyleSheet(QStringLiteral("QTextBrowser { border: none; padding: 0; }"));
+        browser->document()->setDocumentMargin(16);
+        browser->setWordWrapMode(QTextOption::WrapAtWordBoundaryOrAnywhere);
+    }
     tabs->addTab(operations, QStringLiteral("运算速查"));
     tabs->addTab(precision, QStringLiteral("精度与限制"));
     layout->addWidget(tabs, 1);
     auto *buttons = new QDialogButtonBox(QDialogButtonBox::Close, dialog);
     buttons->button(QDialogButtonBox::Close)->setText(QStringLiteral("关闭"));
     QObject::connect(buttons, &QDialogButtonBox::rejected, dialog, &QDialog::close);
-    layout->addWidget(buttons);
+    auto *footer = new QHBoxLayout;
+    auto *count = new QLabel(dialog);
+    count->setObjectName(QStringLiteral("helpMatchCount"));
+    count->setWordWrap(true);
+    footer->addWidget(count, 1);
+    footer->addWidget(buttons);
+    layout->addLayout(footer);
     CalculatorStyle::prepareButton(buttons->button(QDialogButtonBox::Close));
     const auto filter = [dialog, mode, search, operations, precision, tabs, count](const QString &query) {
         const bool integerMode = mode->currentIndex() == 1;
         search->setPlaceholderText(integerMode
-            ? QStringLiteral("搜索位运算、进制或操作，例如 异或、回绕、ans、会话")
-            : QStringLiteral("搜索函数、中文关键词或精度，例如 sqrt、平方根、取余、精度"));
+            ? QStringLiteral("搜索位运算、进制或会话")
+            : QStringLiteral("搜索函数或规则，如 sqrt、平方根"));
         tabs->setTabText(0, integerMode ? QStringLiteral("整数与位运算") : QStringLiteral("运算速查"));
         tabs->setTabText(1, integerMode ? QStringLiteral("范围与回绕") : QStringLiteral("精度与限制"));
         const QPalette pal = CalculatorStyle::palette(dialog->palette());
         const QColor base = pal.color(QPalette::Base);
         const QColor text = pal.color(QPalette::Text);
         const QColor accent = pal.color(QPalette::Highlight);
-        const bool dark = base.lightness() < 128;
-        const QString cardBg = blendColor(base, text, dark ? 5 : 3).name();
-        const QString codeBg = blendColor(base, accent, dark ? 22 : 12).name();
-        const QString borderCol = blendColor(base, text, dark ? 18 : 14).name();
-        const QString mutedCol = blendColor(base, text, 68).name();
-        const QString accentCol = (dark ? accent.lighter(130) : accent.darker(115)).name();
+        const QString heading = CalculatorStyle::blend(text, accent, 40).name();
+        const QString muted = CalculatorStyle::blend(base, text, 76).name();
+        const QString style = QStringLiteral(
+            "<style>h3 { margin-top: 18px; margin-bottom: 8px; color: %1; }"
+            "p { margin-top: 3px; margin-bottom: 3px; }"
+            "p.example { color: %2; margin-bottom: 14px; }</style>").arg(heading, muted);
 
         QString html[2];
         QString category[2];
@@ -146,31 +154,19 @@ void showCalculatorHelp(QWidget *owner, bool programmer)
             if (category[page] != entry.category)
             {
                 category[page] = entry.category;
-                html[page] += QStringLiteral("<h2>%1</h2>").arg(entry.category.toHtmlEscaped());
+                html[page] += QStringLiteral("<h3>%1</h3>").arg(entry.category.toHtmlEscaped());
             }
             html[page] += QStringLiteral(
-                "<table width=\"100%\" cellspacing=\"0\" cellpadding=\"10\" "
-                "style=\"margin-top: 6px; margin-bottom: 10px; background-color: %1; border: 1px solid %2;\">"
-                "<tr><td>"
-                "<p style=\"margin-top: 0; margin-bottom: 5px;\">"
-                "<code style=\"background-color: %3; color: %4; font-family: monospace; font-weight: bold;\">%5</code>"
-                " &mdash; <b>%6</b></p>"
-                "<p style=\"margin-top: 4px; margin-bottom: 6px;\">%7</p>"
-                "<p style=\"margin-top: 0; margin-bottom: 0; color: %8;\"><b>示例：</b>"
-                "<code style=\"background-color: %3; color: %9; font-family: monospace;\">%10</code></p>"
-                "</td></tr></table>")
-                .arg(cardBg, borderCol, codeBg, accentCol,
-                     entry.signature.toHtmlEscaped(), entry.title.toHtmlEscaped(),
-                     entry.description.toHtmlEscaped(), mutedCol, text.name(),
-                     entry.example.toHtmlEscaped());
+                "<p><b><code>%1</code></b> &nbsp; %2</p>"
+                "<p>%3</p>"
+                "<p class=\"example\">示例 &nbsp; <code>%4</code></p>")
+                .arg(entry.signature.toHtmlEscaped(), entry.title.toHtmlEscaped(),
+                     entry.description.toHtmlEscaped(), entry.example.toHtmlEscaped());
             ++matches[page];
         }
         const QString empty = integerMode
             ? QStringLiteral("<p>没有匹配项。可尝试位运算名称、进制、回绕或会话，或清空搜索查看全部内容。</p>")
             : QStringLiteral("<p>没有匹配项。可尝试英文函数名、中文关键词，或清空搜索查看全部内容。</p>");
-        const QString style = QStringLiteral(
-            "<style>h2 { margin-top: 14px; margin-bottom: 8px; }"
-            "p { margin-top: 4px; margin-bottom: 8px; line-height: 1.4; }</style>");
         operations->setHtml(style + (matches[0] ? html[0] : empty));
         precision->setHtml(style + (matches[1] ? html[1] : empty));
         count->setText((integerMode ? QStringLiteral("运算 %1 项 · 范围 %2 项")
@@ -181,8 +177,8 @@ void showCalculatorHelp(QWidget *owner, bool programmer)
     };
     QObject::connect(search, &QLineEdit::textChanged, dialog, filter);
     QObject::connect(mode, QOverload<int>::of(&QComboBox::currentIndexChanged), dialog, [search, filter]() {
-        search->clear();
-        filter(search->text());
+        if (search->text().isEmpty()) filter(QString());
+        else search->clear();
     });
     dialog->setRefreshCallback([search, filter]() { filter(search->text()); });
     present(dialog);
@@ -203,7 +199,8 @@ void showCalculatorAbout(QWidget *owner)
     dialog->setWindowTitle(QStringLiteral("关于 CalcTabdd"));
     dialog->setModal(false);
     dialog->setAttribute(Qt::WA_DeleteOnClose);
-    dialog->resize(440, 260);
+    const int line = dialog->fontMetrics().height();
+    dialog->fitToScreen(QSize(qMax(380, line * 21), qMax(232, line * 12)));
     auto *layout = new QVBoxLayout(dialog);
     layout->setContentsMargins(24, 20, 24, 20);
     layout->setSpacing(12);
@@ -213,14 +210,13 @@ void showCalculatorAbout(QWidget *owner)
         "QTextBrowser#aboutDetails { background: transparent; border: none; padding: 0; }"));
     dialog->setRefreshCallback([dialog, text]() {
         const QPalette pal = CalculatorStyle::palette(dialog->palette());
-        const QColor base = pal.color(QPalette::Base);
         const QColor fg = pal.color(QPalette::Text);
-        const QString muted = blendColor(base, fg, 68).name();
+        const QString muted = CalculatorStyle::blend(pal.color(QPalette::Window), fg, 76).name();
         text->setHtml(QStringLiteral(
-            "<h2 style=\"margin-top: 0; margin-bottom: 6px;\">CalcTabdd</h2>"
-            "<p style=\"margin-top: 0; margin-bottom: 14px; color: %1;\">notepad-- 标签页计算器</p>"
-            "<p style=\"margin-top: 0; margin-bottom: 6px;\"><b>版本 %2</b></p>"
-            "<p style=\"margin-top: 0; margin-bottom: 0; color: %1;\">开源许可：GNU GPL v3.0 or later</p>")
+            "<h1 align=\"center\" style=\"margin: 8px 0 3px 0;\">CalcTabdd</h1>"
+            "<p align=\"center\" style=\"margin-top: 0;\">notepad-- 标签页计算器</p>"
+            "<p align=\"center\" style=\"color: %1; margin-top: 16px;\">版本 %2<br>"
+            "GNU GPL v3.0 or later</p>")
             .arg(muted, QStringLiteral(CALCTABDD_VERSION)));
     });
     layout->addWidget(text);

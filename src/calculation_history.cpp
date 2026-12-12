@@ -1,7 +1,6 @@
 #include "calculation_history.h"
 #include "custom_formula.h"
 #include "programmer_engine.h"
-#include <algorithm>
 
 QString CalculationRecord::valueText() const
 {
@@ -49,13 +48,15 @@ CalculationRecord CalculationHistory::calculateProgrammer(const QString &express
     record.result.errorLength = result.errorLength;
     record.programmerValue = result.value;
     if (result.ok) m_programmerAnswer = result.value;
-    m_records.append(record);
+    append(record);
     return record;
 }
 
-bool CalculationHistory::hasProgrammerRecords() const
+void CalculationHistory::append(const CalculationRecord &record)
 {
-    return std::any_of(m_records.cbegin(), m_records.cend(), [](const CalculationRecord &record) { return record.programmer; });
+    // 副本第一次写入时分叉，另一边即使随后独占旧标记，也不会复用此分支的缓存。
+    if (!m_sequence.unique()) m_sequence = std::make_shared<Sequence>();
+    m_records.append(record);
 }
 
 QString CalculationRecord::insertionText(bool integerOnly) const
@@ -72,7 +73,7 @@ CalculationRecord CalculationHistory::calculate(const QString &expression)
     record.expression = expression;
     record.answerBefore = m_answer;
     record.result = ExpressionEngine::evaluate(expression, record.answerBefore);
-    m_records.append(record);
+    append(record);
     if (record.result.ok) m_answer = record.result.value;
     return record;
 }
@@ -99,9 +100,7 @@ CalculationRecord CalculationHistory::calculateCustom(const QString &definition,
 
 void CalculationHistory::clear()
 {
-    m_records.clear();
-    m_answer = NumericValue();
-    m_programmerAnswer = ProgrammerValue();
+    *this = CalculationHistory();
 }
 
 const CalculationRecord *CalculationHistory::record(quint64 id) const
@@ -109,13 +108,13 @@ const CalculationRecord *CalculationHistory::record(quint64 id) const
     return id > 0 && id <= quint64(m_records.size()) ? &m_records.at(int(id - 1)) : nullptr;
 }
 
-bool CalculationHistory::restoreRecords(const QVector<CalculationRecord> &records)
+namespace {
+bool validateRecords(const QVector<CalculationRecord> &records, int first,
+                     NumericValue &answer, ProgrammerValue &programmerAnswer)
 {
-    NumericValue answer;
-    ProgrammerValue programmerAnswer;
-    quint64 nextId = 1;
-    for (const auto &entry : records)
+    for (int i = first; i < records.size(); ++i)
     {
+        const auto &entry = records.at(i);
         if (entry.programmer)
         {
             if (!entry.programmerConfig.isValid() || !entry.customDefinition.isEmpty()
@@ -136,7 +135,7 @@ bool CalculationHistory::restoreRecords(const QVector<CalculationRecord> &record
         }
         else if (!entry.parameterInput.isEmpty()) return false;
         const auto &result = entry.result;
-        if (entry.id != nextId++ || entry.expression.isEmpty() || (!result.ok && result.text.isEmpty())
+        if (entry.id != quint64(i) + 1 || entry.expression.isEmpty() || (!result.ok && result.text.isEmpty())
             || entry.answerBefore != answer)
             return false;
         if (result.ok)
@@ -151,6 +150,24 @@ bool CalculationHistory::restoreRecords(const QVector<CalculationRecord> &record
                  || result.errorLength < 0 || result.errorLength > entry.expression.size() - result.errorPosition)
             return false;
     }
+    return true;
+}
+}
+
+bool CalculationHistory::validateAppend(const Checkpoint &prefix) const
+{
+    NumericValue answer = prefix.answer;
+    ProgrammerValue programmerAnswer = prefix.programmerAnswer;
+    return validateRecords(m_records, prefix.count, answer, programmerAnswer)
+        && answer == m_answer && programmerAnswer == m_programmerAnswer;
+}
+
+bool CalculationHistory::restoreRecords(const QVector<CalculationRecord> &records)
+{
+    NumericValue answer;
+    ProgrammerValue programmerAnswer;
+    if (!validateRecords(records, 0, answer, programmerAnswer)) return false;
+    m_sequence = std::make_shared<Sequence>();
     m_records = records;
     for (auto &entry : m_records)
         if (entry.result.ok) entry.result.text = entry.valueText();

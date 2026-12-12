@@ -44,12 +44,15 @@ class PageTests : public QObject
     bool chooseRecordAction(QToolButton *button, QAction *action)
     {
         bool opened = false;
-        QTimer::singleShot(20, button, [&]() {
+        QTimer click;
+        click.setSingleShot(true);
+        connect(&click, &QTimer::timeout, button, [&]() {
             opened = button->menu()->isVisible();
             QTest::mouseClick(button->menu(), Qt::LeftButton, Qt::NoModifier,
                              button->menu()->actionGeometry(action).center());
             button->menu()->close();
         });
+        click.start(20);
         QTest::mouseClick(button, Qt::LeftButton);
         return opened;
     }
@@ -117,11 +120,12 @@ class PageTests : public QObject
         cursor.setPosition(position, QTextCursor::KeepAnchor);
         page.input()->setTextCursor(cursor);
     }
-    QVector<int> displayedRecordIds(CalculatorPage &page)
+    QVector<int> displayedRecordIds(CalculatorPage &page, bool latestOnly = false)
     {
         QVector<int> ids;
         for (auto *card : page.findChildren<QFrame *>(QStringLiteral("calculationRecord")))
-            ids.append(card->findChild<QLabel *>(QStringLiteral("recordNumber"))->text().toInt());
+            if (!latestOnly || card->property("latest").toBool())
+                ids.append(card->findChild<QLabel *>(QStringLiteral("recordNumber"))->text().toInt());
         return ids;
     }
 private slots:
@@ -148,6 +152,7 @@ private slots:
         QCOMPARE(ids.size(), 100);
         QCOMPARE(ids.first(), 9901);
         QCOMPARE(ids.last(), 10000);
+        QCOMPARE(displayedRecordIds(page, true), QVector<int>({10000}));
         auto *pager = page.findChild<QWidget *>(QStringLiteral("historyPager"));
         auto *older = page.findChild<QPushButton *>(QStringLiteral("historyOlderPage"));
         auto *newer = page.findChild<QPushButton *>(QStringLiteral("historyNewerPage"));
@@ -161,6 +166,7 @@ private slots:
         QCOMPARE(ids.size(), 100);
         QCOMPARE(ids.first(), 9801);
         QCOMPARE(ids.last(), 9900);
+        QVERIFY(displayedRecordIds(page, true).isEmpty());
         auto cards = page.findChildren<QFrame *>(QStringLiteral("calculationRecord"));
         cards.first()->findChild<QAction *>(QStringLiteral("copyValue"))->trigger();
         QCOMPARE(QApplication::clipboard()->text(), QStringLiteral("9801"));
@@ -169,7 +175,150 @@ private slots:
         QCOMPARE(page.history().answer().text(), QStringLiteral("10000"));
         QCOMPARE(page.history().count(), 10000);
         QCOMPARE(displayedRecordIds(page).size(), 100);
+
+        page.findChild<QPushButton *>(QStringLiteral("clearSessionButton"))->click();
+        auto *confirmation = page.findChild<QDialog *>(QStringLiteral("clearSessionConfirmation"));
+        QVERIFY(confirmation);
+        confirmation->findChild<QDialogButtonBox *>()->button(QDialogButtonBox::Ok)->click();
+        QCOMPARE(readSession(path).history.count(), 0);
+        QVERIFY(!page.findChild<QLabel *>(QStringLiteral("sessionSaveStatus"))->text().contains(QStringLiteral("10000")));
     }
+    void fullSavedSessionCanContinueInANewFile()
+    {
+        QTemporaryDir directory;
+        const auto oldPath = directory.filePath(QStringLiteral("full.calctabdd"));
+        const auto nextPath = directory.filePath(QStringLiteral("next.calctabdd"));
+        {
+            CalculationSession full;
+            for (int i = 0; i < SessionFormat::maximumRecords; ++i) full.history.calculate(QStringLiteral("7"));
+            full.normalInput = full.input = {QStringLiteral("42"), 2, 1};
+            full.programmerInput.programmerConfig = {16, true};
+            CalculationSessionFile owner;
+            QVERIFY(owner.create(oldPath, full).isEmpty());
+        }
+        CalculatorPage page;
+        prepare(page, QString());
+        QVERIFY(selectSession(page, oldPath, true));
+        auto *status = page.findChild<QLabel *>(QStringLiteral("sessionSaveStatus"));
+        QVERIFY(status->text().contains(QStringLiteral("10000")));
+        page.submit();
+        auto *prompt = page.findChild<QDialog *>(QStringLiteral("fullSessionConfirmation"));
+        QVERIFY(prompt && prompt->isVisible());
+        QTest::keyClick(prompt, Qt::Key_Escape);
+        QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+        QCOMPARE(page.history().count(), SessionFormat::maximumRecords);
+        QCOMPARE(page.input()->textCursor().selectedText(), QStringLiteral("2"));
+        QCOMPARE(page.history().answer().text(), QStringLiteral("7"));
+
+        // 文件选择器打开以后，原文件发生外部变更。仍应保留内存历史和原锁。
+        page.submit();
+        prompt = page.findChild<QDialog *>(QStringLiteral("fullSessionConfirmation"));
+        QVERIFY(prompt);
+        prompt->findChild<QDialogButtonBox *>()->button(QDialogButtonBox::Ok)->click();
+        QFile external(oldPath);
+        QVERIFY(external.open(QIODevice::Append));
+        const qint64 size = external.size();
+        QCOMPARE(external.write(" "), qint64(1));
+        external.close();
+        QVERIFY(acceptSessionFile(page, nextPath, false));
+        QVERIFY(status->text().contains(QStringLiteral("外部修改")));
+        QCOMPARE(page.history().count(), SessionFormat::maximumRecords);
+        QVERIFY(QFileInfo::exists(oldPath + QStringLiteral(".lock")));
+        QVERIFY(!QFileInfo::exists(nextPath));
+        QCOMPARE(external.size(), size + 1);
+        QVERIFY(external.resize(size));
+        for (const auto &path : {oldPath, nextPath})
+        {
+            page.submit();
+            prompt = page.findChild<QDialog *>(QStringLiteral("fullSessionConfirmation"));
+            QVERIFY(prompt);
+            prompt->findChild<QDialogButtonBox *>()->button(QDialogButtonBox::Ok)->click();
+            QVERIFY(acceptSessionFile(page, path, false));
+            QCOMPARE(readSession(oldPath).history.count(), SessionFormat::maximumRecords);
+            QCOMPARE(page.input()->toPlainText(), QStringLiteral("42"));
+            if (path == oldPath)
+            {
+                QCOMPARE(page.history().count(), SessionFormat::maximumRecords);
+                QVERIFY(QFileInfo::exists(oldPath + QStringLiteral(".lock")));
+            }
+        }
+        QVERIFY(!QFileInfo::exists(oldPath + QStringLiteral(".lock")));
+        QCOMPARE(page.history().count(), 0);
+        QCOMPARE(page.history().answer().text(), QStringLiteral("0"));
+        const auto next = readSession(nextPath);
+        QCOMPARE(next.input.text, QStringLiteral("42"));
+        QCOMPARE(next.input.anchor, 1);
+        QCOMPARE(next.programmerInput.programmerConfig.bitWidth, 16);
+        page.submit();
+        QCOMPARE(readSession(nextPath).history.count(), 1);
+        QCOMPARE(readSession(oldPath).history.count(), SessionFormat::maximumRecords);
+    }
+
+    void oversizedSessionCanStopWithoutOverwritingLastSave()
+    {
+        QTemporaryDir directory;
+        const auto path = directory.filePath(QStringLiteral("large.calctabdd"));
+        CalculationSession source;
+        // 每个控制字符在 JSON 中占 6 字节。把大草稿放在后台模式，留出不足 6 字节空间。
+        source.programmerInput.text = QString((SessionFormat::maximumBytes - SessionFormat::encode(source).size()) / 6, QChar(1));
+        const auto original = SessionFormat::encode(source);
+        QFile file(path);
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        QCOMPARE(file.write(original), qint64(original.size()));
+        file.close();
+        CalculatorPage page;
+        prepare(page, QString());
+        QVERIFY(selectSession(page, path, true));
+        page.input()->setPlainText(QStringLiteral("123456"));
+        page.findChild<QAction *>(QStringLiteral("saveSessionNow"))->trigger();
+        auto *status = page.findChild<QLabel *>(QStringLiteral("sessionSaveStatus"));
+        QVERIFY(status->text().contains(QStringLiteral("16 MiB")));
+        auto *stop = page.findChild<QAction *>(QStringLiteral("stopSavingSession"));
+        for (auto choice : {QDialogButtonBox::Cancel, QDialogButtonBox::Ok})
+        {
+            stop->trigger();
+            auto *dialog = page.findChild<QDialog *>(QStringLiteral("stopFullSessionConfirmation"));
+            QVERIFY(dialog && dialog->isVisible());
+            dialog->findChild<QDialogButtonBox *>()->button(choice)->click();
+            QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+            QCOMPARE(stop->isEnabled(), choice == QDialogButtonBox::Cancel);
+            QCOMPARE(QFileInfo::exists(path + QStringLiteral(".lock")), stop->isEnabled());
+            QCOMPARE(page.input()->toPlainText(), QStringLiteral("123456"));
+        }
+        QVERIFY(file.open(QIODevice::ReadOnly));
+        QVERIFY(file.readAll() == original);
+    }
+
+    void exportDoesNotOverwriteAnotherWindowsSession()
+    {
+        QTemporaryDir directory;
+        const QString path = directory.filePath(QStringLiteral("busy.calctabdd"));
+        CalculatorPage owner, other;
+        prepare(owner, QStringLiteral("123"));
+        owner.submit();
+        QVERIFY(selectSession(owner, path, false));
+        prepare(other, QStringLiteral("42"));
+        other.submit();
+        for (const auto *action : {"exportText", "exportMarkdown"})
+        {
+            other.findChild<QAction *>(QString::fromLatin1(action))->trigger();
+            auto *dialog = other.findChild<QFileDialog *>(QStringLiteral("exportHistoryDialog"));
+            QVERIFY(dialog);
+            dialog->setDirectory(directory.path());
+            dialog->findChild<QLineEdit *>(QStringLiteral("fileNameEdit"))->setText(QFileInfo(path).fileName());
+            dialog->findChild<QDialogButtonBox *>()->button(QDialogButtonBox::Save)->click();
+            auto *prompt = other.findChild<QDialog *>(QStringLiteral("exportOverwriteConfirmation"));
+            if (prompt) prompt->findChild<QDialogButtonBox *>()->button(QDialogButtonBox::Ok)->click();
+            QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+            QVERIFY(other.findChild<QLabel *>(QStringLiteral("calculationStatus"))->text().contains(QStringLiteral("导出失败")));
+            QCOMPARE(readSession(path).history.answer().text(), QStringLiteral("123"));
+            QVERIFY(QFileInfo::exists(path + QStringLiteral(".lock")));
+        }
+        owner.input()->setPlainText(QStringLiteral("ans+1"));
+        owner.submit();
+        QCOMPARE(readSession(path).history.answer().text(), QStringLiteral("124"));
+    }
+
     void mixedHistoryPaginationPreservesDraftsAndGlobalRecordActions()
     {
         QTemporaryDir directory;
@@ -260,6 +409,7 @@ private slots:
         QCOMPARE(page.history().answer().text(), QStringLiteral("13"));
         QCOMPARE(displayedRecordIds(page).first(), 105);
         QCOMPARE(displayedRecordIds(page).last(), 204);
+        QCOMPARE(displayedRecordIds(page, true), QVector<int>({204}));
         QCOMPARE(displayedRecordIds(page).size(), 100);
 
         // 键盘浏览可跨页，仍按全局历史顺序定位并保留待修正输入。
@@ -291,6 +441,7 @@ private slots:
         }
         QCOMPARE(page.history().count(), 100);
         QCOMPARE(displayedRecordIds(page).size(), 100);
+        QCOMPARE(displayedRecordIds(page, true), QVector<int>({100}));
         QVERIFY(!pager->isVisible());
         page.input()->setPlainText(QStringLiteral("101"));
         page.submit();
@@ -300,6 +451,7 @@ private slots:
         QCOMPARE(displayedRecordIds(page).size(), 100);
         QCOMPARE(displayedRecordIds(page).first(), 2);
         QCOMPARE(displayedRecordIds(page).last(), 101);
+        QCOMPARE(displayedRecordIds(page, true), QVector<int>({101}));
         QVERIFY(pager->isVisible());
     }
     void historyPageChangeKeepsHostPasteTarget_data()
@@ -399,7 +551,7 @@ private slots:
         page.resize(width, 760);
         auto *status = page.findChild<QLabel *>(QStringLiteral("calculationStatus"));
         QVERIFY(status && status->text().isEmpty());
-        const QString ordinaryHint = QStringLiteral("例如 (128 + 256) / 3\n@ 补全 · Alt+↑↓ 召回历史");
+        const QString ordinaryHint = QStringLiteral("例如 (128 + 256) / 3");
         const auto placeholderFits = [](QPlainTextEdit *edit) {
             const int margin = qCeil(edit->document()->documentMargin());
             const QRect bounds = edit->fontMetrics().boundingRect(
@@ -413,20 +565,19 @@ private slots:
         page.findChild<QAction *>(QStringLiteral("programmerCalculationMode"))->trigger();
         QVERIFY(page.input()->document()->isEmpty());
         QCOMPARE(page.input()->placeholderText(),
-                 QStringLiteral("例如 (0x12 & 0x0F) << 4\n@ 补全 · Alt+↑↓ 召回历史"));
+                 QStringLiteral("例如 (0x12 & 0x0F) << 4"));
         QTRY_VERIFY(placeholderFits(page.input()));
         page.input()->setPlainText(QStringLiteral("0x12 &"));
         page.findChild<QAction *>(QStringLiteral("customCalculationMode"))->trigger();
         auto *definition = page.findChild<QPlainTextEdit *>(QStringLiteral("currentCustomDefinition"));
         QVERIFY(definition && definition->isVisible() && definition->document()->isEmpty());
         QVERIFY(definition->placeholderText().contains(QStringLiteral("例如 S=w*h")));
-        QVERIFY(definition->placeholderText().contains(QStringLiteral("@ 补全")));
+        QVERIFY(!definition->placeholderText().contains(QLatin1Char('@')));
         QVERIFY(!definition->placeholderText().contains(QStringLiteral("Alt+")));
         QTRY_VERIFY(placeholderFits(definition));
         QVERIFY(defineFormula(page, QStringLiteral("S=w*h")));
         QCOMPARE(page.input()->toPlainText(), QStringLiteral("w=\nh="));
-        QCOMPARE(page.input()->placeholderText(),
-                 QStringLiteral("每行一个参数，例如 x=3\nAlt+↑↓ 召回历史"));
+        QCOMPARE(page.input()->placeholderText(), QStringLiteral("每行一个参数，例如 x=3"));
         QVERIFY(!page.input()->placeholderText().contains(QLatin1Char('@')));
         page.input()->clear();
         QTRY_VERIFY(placeholderFits(page.input()));
@@ -439,6 +590,40 @@ private slots:
         page.findChild<QAction *>(QStringLiteral("customCalculationMode"))->trigger();
         QCOMPARE(page.input()->toPlainText(), QStringLiteral("w=3\nh=4"));
         QCOMPARE(page.history().count(), 0);
+    }
+    void emptyHistoryAndShortcutsFollowCurrentMode()
+    {
+        CalculatorPage page;
+        prepare(page, QString());
+        auto *empty = page.findChild<QLabel *>(QStringLiteral("emptyHistory"));
+        auto *hints = page.findChild<QLabel *>(QStringLiteral("inputHints"));
+        auto *submit = page.findChild<QLabel *>(QStringLiteral("submitShortcut"));
+        QVERIFY(empty && hints && submit);
+        QTRY_VERIFY(empty->isVisible() && hints->isVisible() && submit->isVisible());
+        QVERIFY(empty->text().contains(QStringLiteral("(128 + 256) / 3")));
+        QVERIFY(!empty->text().contains(QStringLiteral("0x12")));
+        QVERIFY(hints->text().contains(QLatin1Char('@')));
+        QVERIFY(hints->text().contains(QStringLiteral("Alt+")));
+        QVERIFY(submit->text().contains(QStringLiteral("Ctrl+Enter")));
+        QTest::keyClick(page.input(), Qt::Key_3, Qt::AltModifier);
+        QVERIFY(empty->text().contains(QStringLiteral("(0x12 & 0x0F) << 4")));
+        QVERIFY(!empty->text().contains(QStringLiteral("128 + 256")));
+        QTest::keyClick(page.input(), Qt::Key_2, Qt::AltModifier);
+        QVERIFY(empty->text().contains(QStringLiteral("S=w*h")));
+        QVERIFY(defineFormula(page, QStringLiteral("A=x+1")));
+        QVERIFY(empty->text().contains(QStringLiteral("A=x+1")));
+        QVERIFY(!empty->text().contains(QStringLiteral("S=w*h")));
+        page.input()->setPlainText(QStringLiteral("x=3"));
+        QCOMPARE(page.history().count(), 0);
+        QTest::keyClick(page.input(), Qt::Key_Return, Qt::ControlModifier);
+        QVERIFY(!empty->isVisible());
+        QCOMPARE(page.history().answer().text(), QStringLiteral("4"));
+        page.findChild<QPushButton *>(QStringLiteral("clearSessionButton"))->click();
+        auto *confirmation = page.findChild<QDialog *>(QStringLiteral("clearSessionConfirmation"));
+        QVERIFY(confirmation);
+        confirmation->findChild<QDialogButtonBox *>()->button(QDialogButtonBox::Ok)->click();
+        QVERIFY(empty->isVisible() && empty->text().contains(QStringLiteral("A=x+1")));
+        QCOMPARE(page.input()->toPlainText(), QStringLiteral("x=3"));
     }
     void transientStatusClearsWithoutErasingNewError()
     {
@@ -1358,6 +1543,33 @@ private slots:
         QCOMPARE(page.input()->toPlainText(), expected);
         QCOMPARE(page.history().count(), 1);
     }
+    void narrowHelpWrapsBothTabsInEachMode()
+    {
+        CalculatorPage page;
+        prepare(page, QString());
+        showCalculatorHelp(&page);
+        auto *dialog = page.findChild<QDialog *>(QStringLiteral("calctabddHelpDialog"));
+        QVERIFY(dialog && dialog->isVisible());
+        auto *mode = dialog->findChild<QComboBox *>(QStringLiteral("helpMode"));
+        auto *tabs = dialog->findChild<QTabWidget *>(QStringLiteral("helpTabs"));
+        QVERIFY(mode && tabs);
+        dialog->resize(420, 480);
+        QTRY_COMPARE(dialog->size(), QSize(420, 480));
+        QCOMPARE(tabs->count(), 2);
+        for (int index : {0, 1})
+        {
+            mode->setCurrentIndex(index);
+            for (int tab : {0, 1})
+            {
+                tabs->setCurrentIndex(tab);
+                auto *browser = qobject_cast<QTextBrowser *>(tabs->currentWidget());
+                QVERIFY(browser && !browser->toPlainText().isEmpty());
+                QTRY_VERIFY(browser->isVisible() && browser->viewport()->width() > 0);
+                QTRY_COMPARE(browser->horizontalScrollBar()->maximum(), 0);
+                QTRY_VERIFY(browser->document()->size().width() <= browser->viewport()->width() + 1);
+            }
+        }
+    }
     void modeSpecificHelpSearch_data()
     {
         QTest::addColumn<bool>("programmer");
@@ -2057,7 +2269,8 @@ private slots:
             QTRY_VERIFY(([&]() {
                 scroll->ensureWidgetVisible(button, 0, 0);
                 return scroll->viewport()->rect().contains(
-                    QRect(button->mapTo(scroll->viewport(), QPoint()), button->size()));
+                    QRect(button->mapTo(scroll->viewport(), QPoint()), button->size()))
+                    && page.childAt(button->mapTo(&page, button->rect().center())) == button;
             })());
             const QRect bounds(button->mapTo(scroll->viewport(), QPoint()), button->size());
             QVERIFY2(scroll->viewport()->rect().contains(bounds),
@@ -2394,8 +2607,12 @@ private slots:
         QVERIFY(page.rect().contains(actions->mapTo(&page, actions->rect().center())));
         if (text.size() > 40)
         {
-            const int lines = qMax(1, (label->fontMetrics().horizontalAdvance(label->toPlainText()) + label->width() - 1) / label->width());
-            QVERIFY2(label->height() >= lines * label->fontMetrics().height(), qPrintable(QStringLiteral("height=%1 width=%2 lines=%3").arg(label->height()).arg(label->width()).arg(lines)));
+            // 等宽字体的行距不一定等于字形高度。直接核对排版后的全文和最后一行。
+            QTRY_VERIFY(label->viewport()->height() >= label->document()->size().height());
+            QCOMPARE(label->verticalScrollBar()->maximum(), 0);
+            QTextCursor end(label->document());
+            end.movePosition(QTextCursor::End);
+            QVERIFY(label->cursorRect(end).bottom() < label->viewport()->height());
         }
         if (auto *sources = page.findChild<RecordText *>(QStringLiteral("recordSources")))
         {
@@ -3472,6 +3689,8 @@ private slots:
             page.setPalette(colors);
             QCoreApplication::processEvents();
             auto *button = page.findChild<QToolButton *>(QStringLiteral("exportHistoryButton"));
+            if (!button->isVisible()) button = page.findChild<QToolButton *>(QStringLiteral("headerMoreButton"));
+            QVERIFY(button && button->isVisible());
             QVERIFY(page.rect().contains(QRect(button->mapTo(&page, QPoint()), button->size())));
             if (!screenshots.isEmpty())
             {
@@ -4603,6 +4822,47 @@ private slots:
         QCOMPARE(page.history().answer().text(), QStringLiteral("6"));
         QCOMPARE(page.input()->toPlainText(), QStringLiteral("x=1\ny=2\nz=3\nsum=4"));
     }
+    void narrowLargeFontCompletionFitsAndSupportsMouse_data()
+    {
+        QTest::addColumn<bool>("programmer");
+        QTest::addColumn<QString>("query");
+        QTest::addColumn<int>("row");
+        QTest::addColumn<QString>("expected");
+        QTest::newRow("second-function") << false << QStringLiteral("1+@sin") << 1 << QStringLiteral("1+asin()");
+        QTest::newRow("bit-operator") << true << QStringLiteral("0x12 @逻辑右移") << 0 << QStringLiteral("0x12 >>> ");
+    }
+    void narrowLargeFontCompletionFitsAndSupportsMouse()
+    {
+        QFETCH(bool, programmer);
+        QFETCH(QString, query);
+        QFETCH(int, row);
+        QFETCH(QString, expected);
+        CalculatorPage page;
+        QFont font = page.font();
+        font.setPointSize(18);
+        page.setFont(font);
+        prepare(page, QString());
+        page.setGeometry(24, 24, 360, 520);
+        if (programmer) QTest::keyClick(page.input(), Qt::Key_3, Qt::AltModifier);
+        QTRY_VERIFY(page.input()->hasFocus() && page.input()->width() <= 360);
+        page.input()->setPlainText(query);
+        page.input()->moveCursor(QTextCursor::End);
+        auto *popup = completion(page);
+        QTRY_VERIFY(popup->isVisible());
+        auto *viewport = page.input()->viewport();
+        QTRY_VERIFY(popup->width() > 0 && popup->width() <= viewport->width());
+        const int offset = popup->mapToGlobal(QPoint()).x() - viewport->mapToGlobal(QPoint()).x();
+        QVERIFY(offset >= 0 && offset + popup->width() <= viewport->width());
+        const auto item = popup->model()->index(row, 0);
+        QVERIFY(item.isValid());
+        QTRY_VERIFY(popup->viewport()->rect().contains(popup->visualRect(item).center()));
+        QVERIFY(popup->visualRect(item).height() >= 2 * popup->fontMetrics().height());
+        QTest::mouseClick(popup->viewport(), Qt::LeftButton, Qt::NoModifier, popup->visualRect(item).center());
+        QTRY_VERIFY(!popup->isVisible());
+        QCOMPARE(page.input()->toPlainText(), expected);
+        QCOMPARE(page.input()->textCursor().position(), expected.size() - (programmer ? 0 : 1));
+        QCOMPARE(page.history().count(), 0);
+    }
     void completionNavigationCancellationAndMouse()
     {
         CalculatorPage page;
@@ -4772,6 +5032,57 @@ private slots:
             QVERIFY(about->grab().save(directory + QStringLiteral("/about-light.png")));
         }
     }
+    void compactHeaderKeepsCommandsAndModeSelectionReachable()
+    {
+        CalculatorPage page;
+        prepare(page, QStringLiteral("6*7"));
+        auto *more = page.findChild<QToolButton *>(QStringLiteral("headerMoreButton"));
+        auto *session = page.findChild<QToolButton *>(QStringLiteral("sessionButton"));
+        auto *normal = page.findChild<QToolButton *>(QStringLiteral("normalModeButton"));
+        auto *custom = page.findChild<QToolButton *>(QStringLiteral("customModeButton"));
+        auto *programmer = page.findChild<QToolButton *>(QStringLiteral("programmerModeButton"));
+        auto *switcher = page.findChild<QFrame *>(QStringLiteral("modeSwitcher"));
+        QVERIFY(more && more->menu() && session && normal && custom && programmer && switcher);
+        QTRY_VERIFY(!more->isVisible() && switcher->width() < page.input()->width());
+        page.resize(360, 480);
+        QTRY_VERIFY(more->isVisible());
+        QCOMPARE(page.width(), 360);
+        for (auto *button : {session, more, normal, custom, programmer})
+        {
+            QTRY_VERIFY(page.rect().contains(QRect(button->mapTo(&page, QPoint()), button->size())));
+            QTRY_COMPARE(page.childAt(button->mapTo(&page, button->rect().center())), button);
+        }
+        QTRY_COMPARE(normal->y(), custom->y());
+        QTRY_COMPARE(normal->y(), programmer->y());
+        auto *clear = page.findChild<QAction *>(QStringLiteral("compactClearSession"));
+        auto *help = page.findChild<QAction *>(QStringLiteral("compactHelp"));
+        auto *text = page.findChild<QAction *>(QStringLiteral("exportText"));
+        auto *markdown = page.findChild<QAction *>(QStringLiteral("exportMarkdown"));
+        for (auto *action : {clear, help, text, markdown})
+            QVERIFY(action && more->menu()->actions().contains(action));
+        QVERIFY(!clear->isEnabled() && !text->isEnabled() && !markdown->isEnabled());
+        QTest::keyClick(page.input(), Qt::Key_Return, Qt::ControlModifier);
+        QVERIFY(clear->isEnabled() && text->isEnabled() && markdown->isEnabled());
+        QVERIFY(chooseRecordAction(more, markdown));
+        auto *dialog = page.findChild<QFileDialog *>(QStringLiteral("exportHistoryDialog"));
+        QVERIFY(dialog && dialog->isVisible());
+        QCOMPARE(dialog->defaultSuffix(), QStringLiteral("md"));
+        dialog->reject();
+        QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+        // 先派发文件对话框排队的窗口激活事件，避免关闭刚打开的菜单。
+        QCoreApplication::processEvents();
+        QTRY_VERIFY(page.input()->hasFocus());
+        QVERIFY(chooseRecordAction(more, clear));
+        auto *confirmation = page.findChild<QDialog *>(QStringLiteral("clearSessionConfirmation"));
+        QVERIFY(confirmation && confirmation->isVisible());
+        confirmation->reject();
+        QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+        QCOMPARE(page.history().answer().text(), QStringLiteral("42"));
+        page.resize(960, 660);
+        QTRY_VERIFY(!more->isVisible());
+        for (const auto *id : {"exportHistoryButton", "clearSessionButton", "helpButton"})
+            QTRY_VERIFY(page.findChild<QAbstractButton *>(QString::fromLatin1(id))->isVisible());
+    }
     void responsiveActionsAndKeyboardSubmission_data()
     {
         QTest::addColumn<int>("width");
@@ -4814,10 +5125,17 @@ private slots:
         QCOMPARE(asDouble(page.history().answer()), 42.0);
         QCoreApplication::processEvents();
         QCOMPARE(page.width(), width);
-        QList<QWidget *> controls;
-        for (const QString &name : {QStringLiteral("exportHistoryButton"), QStringLiteral("sessionButton"),
-                                   QStringLiteral("clearSessionButton"), QStringLiteral("helpButton")})
-            controls.append(page.findChild<QWidget *>(name));
+        auto *overflow = page.findChild<QToolButton *>(QStringLiteral("headerMoreButton"));
+        QVERIFY(overflow);
+        QList<QWidget *> controls{page.findChild<QWidget *>(QStringLiteral("sessionButton"))};
+        if (overflow->isVisible()) controls.append(overflow);
+        for (const auto *id : {"exportHistoryButton", "clearSessionButton", "helpButton"})
+        {
+            auto *button = page.findChild<QWidget *>(QString::fromLatin1(id));
+            QVERIFY(button);
+            QCOMPARE(button->isVisible(), !overflow->isVisible());
+            if (button->isVisible()) controls.append(button);
+        }
         int buttonHeight = controls.first()->height();
         QVector<QRect> rectangles;
         for (auto *button : controls)
@@ -4833,13 +5151,23 @@ private slots:
             QCOMPARE(page.childAt(bounds.center()), button);
         }
         QCOMPARE(controls.first()->font().pointSize(), pointSize);
-        if (pointSize == 18) QVERIFY(rectangles.last().top() > rectangles.first().top());
+        if (pointSize == 18) QVERIFY(overflow->isVisible());
         QVERIFY(page.rect().contains(QRect(calculate->mapTo(&page, QPoint()), calculate->size())));
         QVERIFY(page.input()->width() >= width - 60);
         auto *reuse = page.findChild<QPushButton *>(QStringLiteral("reuseFormula"));
         auto *more = page.findChild<QToolButton *>(QStringLiteral("recordActions"));
+        auto *card = page.findChild<QFrame *>(QStringLiteral("calculationRecord"));
+        QVERIFY(card && card->property("latest").toBool() && reuse && more);
+        QCOMPARE(more->text(), QStringLiteral("更多"));
         QCOMPARE(reuse->height(), more->height());
-        QCOMPARE(reuse->width(), more->width());
+        for (QAbstractButton *button : QList<QAbstractButton *>{reuse, more})
+            QVERIFY(button->width() >= button->fontMetrics().horizontalAdvance(button->text()));
+        QTRY_VERIFY(([&]() {
+            const QRect first(reuse->mapTo(card, QPoint()), reuse->size());
+            const QRect last(more->mapTo(card, QPoint()), more->size());
+            return card->rect().contains(first) && card->rect().contains(last)
+                && !first.intersects(last) && last.right() > card->width() * 9 / 10;
+        })());
         QVERIFY(chooseRecordAction(more, more->menu()->findChild<QAction *>(QStringLiteral("copyValue"))));
         QCOMPARE(QApplication::clipboard()->text(), QStringLiteral("42"));
         const QString directory = qEnvironmentVariable("CALCTABDD_SCREENSHOT_DIR");
@@ -5046,6 +5374,13 @@ private slots:
         QVERIFY(bar->isVisible());
         QVERIFY(!timer->isActive());
         QVERIFY(status->text().contains(QStringLiteral("外部修改")));
+        closeBtn->click();
+        auto *session = page.findChild<QToolButton *>(QStringLiteral("sessionButton"));
+        QVERIFY(session->text().contains(QStringLiteral("未保存")));
+        QVERIFY(!session->toolTip().contains(QStringLiteral("自动保存已开启")));
+        QVERIFY(selectSession(page, directory.filePath(QStringLiteral("rescue.calctabdd")), false));
+        QCOMPARE(session->text(), QStringLiteral("本地会话"));
+        QVERIFY(session->toolTip().contains(QStringLiteral("自动保存已开启")));
     }
     void pageShortcutsBracketMatchingAndElasticHeights()
     {
@@ -5140,6 +5475,210 @@ private slots:
         page.routeEdit(QStringLiteral("actionundo"));
         QCOMPARE(page.input()->toPlainText(), QStringLiteral("x=1\ny=abc"));
         QVERIFY(clearParams->isEnabled());
+    }
+    void reapplyingHistoricalDefinitionKeepsDraftAndUndo_data()
+    {
+        QTest::addColumn<bool>("fromNormal");
+        QTest::newRow("custom-origin") << false;
+        QTest::newRow("normal-origin") << true;
+    }
+    void reapplyingHistoricalDefinitionKeepsDraftAndUndo()
+    {
+        QFETCH(bool, fromNormal);
+        QTemporaryDir directory;
+        const QString path = directory.filePath(QStringLiteral("reapply.calctabdd"));
+        {
+            CalculatorPage page;
+            prepare(page, QStringLiteral("123+"));
+            QVERIFY(defineFormula(page, QStringLiteral("A=x")));
+            page.input()->setPlainText(QStringLiteral("x=2"));
+            page.submit();
+            QVERIFY(defineFormula(page, QStringLiteral("B=z")));
+            setDraft(page, QStringLiteral("z=9"), 3, 1);
+            if (fromNormal) page.findChild<QAction *>(QStringLiteral("normalCalculationMode"))->trigger();
+            QVERIFY(selectSession(page, path, false));
+            page.findChild<QPushButton *>(QStringLiteral("reuseFormula"))->click();
+            page.input()->insertPlainText(QStringLiteral("5"));
+            page.findChild<QPushButton *>(QStringLiteral("applyDefinitionButton"))->click();
+            QVERIFY(page.findChild<QLabel *>(QStringLiteral("historyRecallBadge"))->isVisible());
+            QVERIFY(!page.findChild<QDialog *>(QStringLiteral("replaceDefinitionConfirmation")));
+            QCOMPARE(page.input()->toPlainText(), QStringLiteral("x=25"));
+            page.routeEdit(QStringLiteral("actionundo"));
+            QCOMPARE(page.input()->toPlainText(), QStringLiteral("x=2"));
+            page.submit();
+            QCOMPARE(page.history().count(), 2);
+            QCOMPARE(page.input()->toPlainText(), fromNormal ? QStringLiteral("123+") : QStringLiteral("z=9"));
+            QCOMPARE(readSession(path).customInput.customDefinition, QStringLiteral("B=z"));
+        }
+        CalculatorPage restored;
+        prepare(restored, QString());
+        QVERIFY(selectSession(restored, path, true));
+        QCOMPARE(restored.input()->toPlainText(), fromNormal ? QStringLiteral("123+") : QStringLiteral("z=9"));
+        restored.findChild<QAction *>(QStringLiteral("customCalculationMode"))->trigger();
+        QCOMPARE(restored.findChild<QPlainTextEdit *>(QStringLiteral("currentCustomDefinition"))->toPlainText(),
+                 QStringLiteral("B=z"));
+        QCOMPARE(restored.input()->toPlainText(), QStringLiteral("z=9"));
+        QCOMPARE(restored.input()->textCursor().anchor(), 3);
+        QCOMPARE(restored.input()->textCursor().position(), 1);
+        restored.findChild<QPushButton *>(QStringLiteral("clearParametersButton"))->click();
+        QCOMPARE(restored.input()->toPlainText(), QStringLiteral("z="));
+    }
+    void changingHistoricalDefinitionRequiresConfirmation()
+    {
+        QTemporaryDir directory;
+        const QString path = directory.filePath(QStringLiteral("replace.calctabdd"));
+        CalculatorPage page;
+        prepare(page, QString());
+        QVERIFY(defineFormula(page, QStringLiteral("A=x")));
+        page.input()->setPlainText(QStringLiteral("x=2"));
+        page.submit();
+        QVERIFY(defineFormula(page, QStringLiteral("B=z")));
+        page.input()->setPlainText(QStringLiteral("z=9"));
+        QVERIFY(selectSession(page, path, false));
+        page.findChild<QPushButton *>(QStringLiteral("reuseFormula"))->click();
+        auto *edit = page.findChild<QPlainTextEdit *>(QStringLiteral("currentCustomDefinition"));
+        auto *apply = page.findChild<QPushButton *>(QStringLiteral("applyDefinitionButton"));
+        auto *badge = page.findChild<QLabel *>(QStringLiteral("historyRecallBadge"));
+        page.input()->setPlainText(QStringLiteral("x=7"));
+        edit->setPlainText(QStringLiteral("C=x+y"));
+        apply->click();
+        auto *dialog = page.findChild<QDialog *>(QStringLiteral("replaceDefinitionConfirmation"));
+        QVERIFY(dialog && dialog->isVisible());
+        auto *buttons = dialog->findChild<QDialogButtonBox *>();
+        QVERIFY(buttons->button(QDialogButtonBox::Cancel)->isDefault());
+        page.submit();
+        QCOMPARE(page.history().count(), 1);
+        buttons->button(QDialogButtonBox::Cancel)->click();
+        QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+        QVERIFY(badge->isVisible());
+        QCOMPARE(edit->toPlainText(), QStringLiteral("C=x+y"));
+        QCOMPARE(page.input()->toPlainText(), QStringLiteral("x=7"));
+        page.findChild<QAction *>(QStringLiteral("saveSessionNow"))->trigger();
+        const auto saved = readSession(path);
+        QCOMPARE(saved.historyPosition, 0);
+        QCOMPARE(saved.input.customDefinition, QStringLiteral("A=x"));
+        QCOMPARE(saved.input.text, QStringLiteral("x=7"));
+        QCOMPARE(saved.customInput.customDefinition, QStringLiteral("B=z"));
+        QCOMPARE(saved.customInput.text, QStringLiteral("z=9"));
+        apply->click();
+        dialog = page.findChild<QDialog *>(QStringLiteral("replaceDefinitionConfirmation"));
+        QVERIFY(dialog && dialog->isVisible());
+        dialog->findChild<QDialogButtonBox *>()->button(QDialogButtonBox::Ok)->click();
+        QVERIFY(!badge->isVisible());
+        QCOMPARE(edit->toPlainText(), QStringLiteral("C=x+y"));
+        QCOMPARE(page.input()->toPlainText(), QStringLiteral("x=7\ny="));
+        QCOMPARE(page.history().count(), 1);
+        QCOMPARE(page.history().record(1)->customDefinition, QStringLiteral("A=x"));
+        QTRY_COMPARE(readSession(path).customInput.customDefinition, QStringLiteral("C=x+y"));
+    }
+    void firstDefinitionSurvivesModeSwitchAndRecall_data()
+    {
+        QTest::addColumn<bool>("programmer");
+        QTest::newRow("from-normal") << false;
+        QTest::newRow("from-programmer") << true;
+    }
+    void firstDefinitionSurvivesModeSwitchAndRecall()
+    {
+        QFETCH(bool, programmer);
+        CalculatorPage page;
+        prepare(page, QStringLiteral("7"));
+        page.submit();
+        if (programmer) QTest::keyClick(page.input(), Qt::Key_3, Qt::AltModifier);
+        QTest::keyClick(page.input(), Qt::Key_2, Qt::AltModifier);
+        auto *edit = page.findChild<QPlainTextEdit *>(QStringLiteral("currentCustomDefinition"));
+        edit->setPlainText(QStringLiteral("S=w*h"));
+        QTest::keyClick(edit, programmer ? Qt::Key_1 : Qt::Key_3, Qt::AltModifier);
+        if (!programmer) setProgrammerConfig(page, 16, true);
+        setDraft(page, QStringLiteral("123+"), 3, 1);
+        QTest::keyClick(page.input(), Qt::Key_2, Qt::AltModifier);
+        QCOMPARE(edit->toPlainText(), QStringLiteral("S=w*h"));
+        page.findChild<QPushButton *>(QStringLiteral("reuseFormula"))->click();
+        QCOMPARE(page.input()->toPlainText(), QStringLiteral("7"));
+        QTest::keyClick(page.input(), Qt::Key_Down, Qt::AltModifier);
+        QVERIFY(edit->isVisible() && !page.input()->isVisible());
+        QCOMPARE(edit->toPlainText(), QStringLiteral("S=w*h"));
+        QTest::keyClick(edit, Qt::Key_Escape);
+        QCOMPARE(page.programmerMode(), !programmer);
+        QCOMPARE(page.input()->toPlainText(), QStringLiteral("123+"));
+        QCOMPARE(page.input()->textCursor().anchor(), 3);
+        QCOMPARE(page.input()->textCursor().position(), 1);
+        if (!programmer)
+            QCOMPARE(page.findChild<QComboBox *>(QStringLiteral("programmerBitWidth"))->currentData().toInt(), 16);
+        QTest::keyClick(page.input(), Qt::Key_2, Qt::AltModifier);
+        QVERIFY(edit->toPlainText().isEmpty());
+    }
+    void clearParametersTargetsUndoWithPendingDefinition()
+    {
+        CalculatorPage page;
+        prepare(page, QString());
+        QVERIFY(defineFormula(page, QStringLiteral("A=x")));
+        page.input()->setPlainText(QStringLiteral("x=42"));
+        auto *edit = page.findChild<QPlainTextEdit *>(QStringLiteral("currentCustomDefinition"));
+        edit->setFocus();
+        edit->moveCursor(QTextCursor::End);
+        QTest::keyClicks(edit, "+1");
+        QTest::mouseClick(page.findChild<QPushButton *>(QStringLiteral("clearParametersButton")), Qt::LeftButton);
+        QTRY_VERIFY(page.input()->hasFocus());
+        QCOMPARE(page.input()->toPlainText(), QStringLiteral("x="));
+        QTest::keyClick(QApplication::focusWidget(), Qt::Key_Z, Qt::ControlModifier);
+        QCOMPARE(page.input()->toPlainText(), QStringLiteral("x=42"));
+        QTest::keySequence(QApplication::focusWidget(), QKeySequence(QKeySequence::Redo));
+        QCOMPARE(page.input()->toPlainText(), QStringLiteral("x="));
+        page.routeEdit(QStringLiteral("actionundo"));
+        QCOMPARE(page.input()->toPlainText(), QStringLiteral("x=42"));
+        QCOMPARE(edit->toPlainText(), QStringLiteral("A=x+1"));
+    }
+    void restoreChecksVisibleNormalInputAndHiddenFirstDefinition()
+    {
+        CalculatorPage page;
+        prepare(page, QString());
+        QTest::keyClick(page.input(), Qt::Key_2, Qt::AltModifier);
+        auto *edit = page.findChild<QPlainTextEdit *>(QStringLiteral("currentCustomDefinition"));
+        edit->setPlainText(QStringLiteral("A=x"));
+        QTest::keyClick(edit, Qt::Key_1, Qt::AltModifier);
+        auto *restore = page.findChild<QAction *>(QStringLiteral("restoreSession"));
+        restore->trigger();
+        QVERIFY(!page.findChild<QFileDialog *>());
+        QTest::keyClick(page.input(), Qt::Key_2, Qt::AltModifier);
+        QCOMPARE(edit->toPlainText(), QStringLiteral("A=x"));
+        QTest::keyClick(edit, Qt::Key_Escape);
+        page.input()->setPlainText(QStringLiteral("123"));
+        QTest::keyClick(page.input(), Qt::Key_3, Qt::AltModifier);
+        QTest::keyClick(page.input(), Qt::Key_1, Qt::AltModifier);
+        page.input()->selectAll();
+        QTest::keyClick(page.input(), Qt::Key_Delete);
+        restore->trigger();
+        auto *dialog = page.findChild<QFileDialog *>(QStringLiteral("sessionFileDialog"));
+        QVERIFY(dialog && dialog->isVisible());
+        dialog->reject();
+    }
+    void dismissedCompletionReopensAfterRetyping()
+    {
+        CalculatorPage page;
+        prepare(page, QString());
+        QTest::keyClicks(page.input(), "@");
+        QTRY_VERIFY(completion(page)->isVisible());
+        QTest::keyClick(completion(page), Qt::Key_Escape);
+        QTest::keyClick(page.input(), Qt::Key_Left);
+        QTest::keyClick(page.input(), Qt::Key_Right);
+        QVERIFY(!completion(page)->isVisible());
+        QTest::keyClick(page.input(), Qt::Key_Backspace);
+        QTest::keyClicks(page.input(), "@");
+        QTRY_VERIFY(completion(page)->isVisible());
+    }
+    void missingParameterGuidesToEndWithoutHighlightingValidInput()
+    {
+        CalculatorPage page;
+        prepare(page, QString());
+        QVERIFY(defineFormula(page, QStringLiteral("A=x+y")));
+        setDraft(page, QStringLiteral("x=1"), 1, 0);
+        page.submit();
+        QCOMPARE(page.history().count(), 0);
+        QCOMPARE(page.input()->toPlainText(), QStringLiteral("x=1"));
+        QCOMPARE(page.input()->textCursor().position(), 3);
+        QVERIFY(!page.input()->textCursor().hasSelection());
+        QVERIFY(page.input()->extraSelections().isEmpty());
+        QVERIFY(page.findChild<QLabel *>(QStringLiteral("calculationStatus"))->text().contains(QStringLiteral("y=数字")));
     }
     void completionRankingAndFullwidthErrorHighlight()
     {

@@ -21,11 +21,13 @@ constexpr int EntryRole = Qt::UserRole + 1;
 constexpr int ProgrammerRole = Qt::UserRole + 2;
 bool isQueryCharacter(QChar ch) { return ch.isLetterOrNumber() || ch == QLatin1Char('_'); }
 
-QColor mix(const QColor &a, const QColor &b, int percentB)
+QFont signatureFont(const QFont &ui)
 {
-    return QColor((a.red() * (100 - percentB) + b.red() * percentB) / 100,
-                  (a.green() * (100 - percentB) + b.green() * percentB) / 100,
-                  (a.blue() * (100 - percentB) + b.blue() * percentB) / 100);
+    QFont font = QFontDatabase::systemFont(QFontDatabase::FixedFont);
+    if (ui.pointSizeF() > 0) font.setPointSizeF(ui.pointSizeF());
+    else if (ui.pixelSize() > 0) font.setPixelSize(ui.pixelSize());
+    font.setBold(true);
+    return font;
 }
 
 class CompletionItemDelegate : public QStyledItemDelegate
@@ -35,8 +37,9 @@ public:
 
     QSize sizeHint(const QStyleOptionViewItem &option, const QModelIndex &) const override
     {
-        const QFontMetrics fm(option.font);
-        return QSize(qMax(380, option.rect.width()), fm.height() * 2 + 18);
+        const int line = option.fontMetrics.height();
+        const int first = qMax(line, QFontMetrics(signatureFont(option.font)).height());
+        return QSize(qMax(1, option.rect.width()), first + line + 16);
     }
 
     void paint(QPainter *painter, const QStyleOptionViewItem &option, const QModelIndex &index) const override
@@ -49,79 +52,47 @@ public:
             return;
         }
         const auto &entry = entries.at(entryIndex);
-        painter->save();
-        painter->setRenderHint(QPainter::Antialiasing, true);
-
         const QPalette &pal = option.palette;
         const QColor base = pal.color(QPalette::Base);
         const QColor text = pal.color(QPalette::Text);
         const QColor accent = pal.color(QPalette::Highlight);
-        const QColor accentText = pal.color(QPalette::HighlightedText);
+        const QColor muted = CalculatorStyle::blend(base, text, 75);
         const bool selected = option.state & QStyle::State_Selected;
         const bool hovered = option.state & QStyle::State_MouseOver;
+        painter->save();
+        painter->setClipRect(option.rect, Qt::IntersectClip);
+        painter->fillRect(option.rect, selected ? CalculatorStyle::blend(base, accent, base.lightness() < 128 ? 24 : 12)
+                                                : hovered ? CalculatorStyle::blend(base, text, 7) : base);
+        if (selected)
+            painter->fillRect(option.rect.left(), option.rect.top() + 5, 3, option.rect.height() - 10, accent);
 
-        painter->fillRect(option.rect, base);
-        const QRect card = option.rect.adjusted(4, 2, -4, -2);
-        if (selected || hovered)
+        const QFont mono = signatureFont(option.font);
+        const QFontMetrics monoFm(mono);
+        const QFontMetrics &fm = option.fontMetrics;
+        const QRect inner = option.rect.adjusted(12, 6, -12, -6);
+        const QRect first(inner.left(), inner.top(), inner.width(), qMax(fm.height(), monoFm.height()));
+        const QRect second(inner.left(), inner.bottom() - fm.height() + 1, inner.width(), fm.height());
+        const int signatureWidth = monoFm.horizontalAdvance(entry.signature);
+        const int nameWidth = fm.horizontalAdvance(entry.title);
+        const int gap = 12;
+        const bool titleFits = signatureWidth + gap + nameWidth <= inner.width();
+        painter->setFont(mono);
+        painter->setPen(text);
+        painter->drawText(first, Qt::AlignLeft | Qt::AlignVCenter,
+                          monoFm.elidedText(entry.signature, Qt::ElideRight, inner.width()));
+        painter->setFont(option.font);
+        if (titleFits)
         {
-            painter->setPen(Qt::NoPen);
-            painter->setBrush(selected ? accent : mix(base, text, 9));
-            painter->drawRoundedRect(card, 6, 6);
+            painter->drawText(first.adjusted(signatureWidth + gap, 0, 0, 0),
+                              Qt::AlignLeft | Qt::AlignVCenter, entry.title);
+            painter->setPen(muted);
+            if (signatureWidth + nameWidth + 2 * gap + fm.horizontalAdvance(entry.category) <= inner.width())
+                painter->drawText(first, Qt::AlignRight | Qt::AlignVCenter, entry.category);
         }
-
-        const QRect inner = card.adjusted(10, 5, -10, -5);
-        QFont uiFont = option.font;
-        QFont monoFont = QFontDatabase::systemFont(QFontDatabase::FixedFont);
-        if (uiFont.pointSizeF() > 0) monoFont.setPointSizeF(uiFont.pointSizeF());
-        else if (uiFont.pixelSize() > 0) monoFont.setPixelSize(uiFont.pixelSize());
-        monoFont.setBold(true);
-
-        QFont badgeFont = uiFont;
-        if (badgeFont.pointSizeF() > 0) badgeFont.setPointSizeF(qMax(8.5, badgeFont.pointSizeF() - 1.0));
-        const QFontMetrics uiFm(uiFont);
-        const QFontMetrics monoFm(monoFont);
-        const QFontMetrics badgeFm(badgeFont);
-
-        const int line1Height = qMax(uiFm.height(), monoFm.height());
-        const QRect row1(inner.left(), inner.top(), inner.width(), line1Height);
-        const QRect row2(inner.left(), inner.bottom() - uiFm.height() + 1, inner.width(), uiFm.height());
-
-        const int badgeWidth = badgeFm.horizontalAdvance(entry.category) + 14;
-        const int badgeHeight = qMin(line1Height, badgeFm.height() + 4);
-        const QRect badgeRect(row1.right() - badgeWidth + 1,
-                              row1.top() + (row1.height() - badgeHeight) / 2,
-                              badgeWidth, badgeHeight);
-        const QColor badgeBg = selected ? mix(accent, accentText, 20) : mix(base, text, 10);
-        const QColor mutedText = selected ? mix(accent, accentText, 84) : mix(base, text, 68);
-
-        painter->setPen(Qt::NoPen);
-        painter->setBrush(badgeBg);
-        painter->drawRoundedRect(badgeRect, 4, 4);
-        painter->setFont(badgeFont);
-        painter->setPen(selected ? accentText : mutedText);
-        painter->drawText(badgeRect, Qt::AlignCenter, entry.category);
-
-        const int availableLeft = qMax(40, badgeRect.left() - row1.left() - 8);
-        painter->setFont(monoFont);
-        painter->setPen(selected ? accentText : (base.lightness() < 128 ? accent.lighter(130) : accent.darker(110)));
-        const QString sigText = monoFm.elidedText(entry.signature, Qt::ElideRight, availableLeft);
-        painter->drawText(row1.left(), row1.top(), availableLeft, row1.height(),
-                          Qt::AlignLeft | Qt::AlignVCenter, sigText);
-        const int titleLeft = row1.left() + monoFm.horizontalAdvance(sigText) + 10;
-        const int titleWidth = badgeRect.left() - titleLeft - 8;
-        if (titleWidth > 20)
-        {
-            painter->setFont(uiFont);
-            painter->setPen(selected ? accentText : text);
-            const QString titleText = uiFm.elidedText(entry.title, Qt::ElideRight, titleWidth);
-            painter->drawText(titleLeft, row1.top(), titleWidth, row1.height(),
-                              Qt::AlignLeft | Qt::AlignVCenter, titleText);
-        }
-
-        painter->setFont(uiFont);
-        painter->setPen(mutedText);
-        const QString exampleText = uiFm.elidedText(QStringLiteral("示例：") + entry.example, Qt::ElideRight, row2.width());
-        painter->drawText(row2, Qt::AlignLeft | Qt::AlignVCenter, exampleText);
+        // 先让出分类位置；极窄窗口把中文名称移到第二行，避免和签名重叠。
+        const QString detail = titleFits ? entry.example : entry.title + QStringLiteral("  ·  ") + entry.example;
+        painter->drawText(second, Qt::AlignLeft | Qt::AlignVCenter,
+                          fm.elidedText(detail, Qt::ElideRight, inner.width()));
         painter->restore();
     }
 };
@@ -138,11 +109,16 @@ FormulaCompletion::FormulaCompletion(QPlainTextEdit *input, bool definition)
     m_completer->popup()->setObjectName(QStringLiteral("formulaCompletionPopup"));
     m_completer->popup()->setAccessibleName(QStringLiteral("函数和常量候选"));
     m_completer->popup()->setMouseTracking(true);
+    m_completer->popup()->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    m_completer->popup()->setAttribute(Qt::WA_WindowPropagation, true);
     m_completer->popup()->setItemDelegate(new CompletionItemDelegate(m_completer->popup()));
     // Install after QCompleter so Ctrl+Enter and IME keys keep their own meaning.
     input->installEventFilter(this);
     m_completer->popup()->installEventFilter(this);
-    connect(input, &QPlainTextEdit::textChanged, this, &FormulaCompletion::refresh);
+    connect(input, &QPlainTextEdit::textChanged, this, [this]() {
+        m_dismissedPosition = -1;
+        refresh();
+    });
     connect(input, &QPlainTextEdit::cursorPositionChanged, this, &FormulaCompletion::refresh);
     connect(input, &QPlainTextEdit::selectionChanged, this, &FormulaCompletion::refresh);
     connect(m_completer, QOverload<const QModelIndex &>::of(&QCompleter::activated), this,
@@ -196,7 +172,6 @@ void FormulaCompletion::setProgrammerMode(bool programmer)
     hide();
     m_model->clear();
     m_programmer = programmer;
-    m_dismissedText.clear();
     m_dismissedPosition = -1;
     m_completer->popup()->setAccessibleName(programmer ? QStringLiteral("整数和位运算候选") : QStringLiteral("函数和常量候选"));
 }
@@ -210,8 +185,7 @@ void FormulaCompletion::refresh()
         return;
     }
     const Token token = tokenAtCursor();
-    if (token.start < 0 ||
-        (m_dismissedPosition == m_input->textCursor().position() && m_dismissedText == m_input->toPlainText()))
+    if (token.start < 0 || m_dismissedPosition == m_input->textCursor().position())
     {
         hide();
         return;
@@ -251,16 +225,21 @@ void FormulaCompletion::refresh()
             : QStringLiteral("没有匹配的函数或常量；可修改 @ 后的名称或中文关键词"));
         return;
     }
-    m_completer->popup()->setAttribute(Qt::WA_WindowPropagation, true);
-    m_completer->popup()->setPalette(CalculatorStyle::palette(m_input->palette()));
-    m_completer->popup()->setStyleSheet(CalculatorStyle::sheet(m_input->palette(), m_input->font()));
-    m_completer->popup()->setFont(m_input->font());
+    auto *popup = m_completer->popup();
+    const QFont uiFont = m_input->parentWidget() ? m_input->parentWidget()->font() : m_input->font();
+    popup->setFont(uiFont);
+    popup->setPalette(CalculatorStyle::palette(m_input->palette()));
+    const QString sheet = CalculatorStyle::sheet(m_input->palette(), uiFont);
+    if (popup->styleSheet() != sheet) popup->setStyleSheet(sheet);
     m_completer->setCompletionPrefix(QString());
     m_completer->setCurrentRow(0);
     QRect position = m_input->cursorRect();
-    position.setWidth(qMin(540, m_input->viewport()->width()));
+    const int available = m_input->viewport()->width();
+    position.setWidth(qMin(available, qMax(440, popup->fontMetrics().height() * 25)));
+    position.moveLeft(qBound(0, position.left(), available - position.width()));
+    position.translate(m_input->viewport()->pos());
     m_completer->complete(position);
-    m_completer->popup()->setCurrentIndex(m_completer->completionModel()->index(0, 0));
+    popup->setCurrentIndex(m_completer->completionModel()->index(0, 0));
 }
 
 void FormulaCompletion::insertCurrent(int entryIndex)
@@ -336,7 +315,6 @@ bool FormulaCompletion::eventFilter(QObject *object, QEvent *event)
     }
     else if (cancel)
     {
-        m_dismissedText = m_input->toPlainText();
         m_dismissedPosition = m_input->textCursor().position();
         hide();
         emit hintChanged(QStringLiteral("已关闭补全候选；可继续编辑，或删除未完成的 @ 查询"));

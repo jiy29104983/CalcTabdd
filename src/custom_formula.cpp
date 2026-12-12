@@ -119,7 +119,7 @@ QString CustomFormula::substitute(const QString &input, QString &expression,
         values.insert(item.name, item.value);
     }
     for (const auto &name : m_parameters)
-        if (!values.contains(name)) return QStringLiteral("缺少参数：%1").arg(name);
+        if (!values.contains(name)) return QStringLiteral("缺少参数：%1，请单独一行填写 %1=数字").arg(name);
     // 先计算最终长度，再分配代入式；重复参数不能通过展开消耗无界内存。
     qint64 expandedLength = m_expression.size();
     for (const auto &token : m_tokens)

@@ -407,6 +407,53 @@ private slots:
         for (auto *button : buttons) QVERIFY(button);
         if (translated) qApp->removeTranslator(&translation);
     }
+    void pluginCloseProtectsUnsavedSession()
+    {
+        QTemporaryDir directory;
+        const auto path = directory.filePath(QStringLiteral("close.calctabdd"));
+        Host host;
+        QCOMPARE(initialize(host), 0);
+        host.openAction()->trigger();
+        QVERIFY(selectSession(host, path, false));
+        auto *bar = host.tabs->tabBar();
+        QSignalSpy requests(bar, &QTabBar::tabCloseRequested);
+        QTest::mouseClick(bar, Qt::RightButton, Qt::NoModifier, bar->tabRect(host.tabs->currentIndex()).center());
+        auto *menu = host.findChild<QMenu *>(QStringLiteral("calctabddTabMenu"));
+        QVERIFY(menu);
+        menu->hide();
+        auto *close = menu->findChild<QAction *>(QStringLiteral("calctabddCloseTab"));
+        QVERIFY(close);
+        QFile file(path);
+        QVERIFY(file.open(QIODevice::Append));
+        QCOMPARE(file.write(" "), qint64(1));
+        file.close();
+        host.input()->setPlainText(QStringLiteral("42+"));
+        close->trigger();
+        QCOMPARE(requests.count(), 0);
+        auto *confirm = host.page()->findChild<QDialog *>(QStringLiteral("unsavedCloseConfirmation"));
+        QVERIFY(confirm && confirm->isVisible());
+        QTest::keyClick(confirm, Qt::Key_Escape);
+        QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+        QCOMPARE(requests.count(), 0);
+        QCOMPARE(host.input()->toPlainText(), QStringLiteral("42+"));
+        QVERIFY(QFileInfo::exists(path + QStringLiteral(".lock")));
+        close->trigger();
+        auto *saveAs = host.page()->findChild<QPushButton *>(QStringLiteral("saveBeforeCloseAs"));
+        QVERIFY(saveAs);
+        saveAs->click();
+        auto *fileDialog = host.page()->findChild<QFileDialog *>(QStringLiteral("sessionFileDialog"));
+        QVERIFY(fileDialog && fileDialog->isVisible());
+        QTest::keyClick(fileDialog, Qt::Key_Escape);
+        QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+        QCOMPARE(requests.count(), 0);
+        QCOMPARE(host.input()->toPlainText(), QStringLiteral("42+"));
+        close->trigger();
+        confirm = host.page()->findChild<QDialog *>(QStringLiteral("unsavedCloseConfirmation"));
+        QVERIFY(confirm);
+        confirm->findChild<QDialogButtonBox *>()->button(QDialogButtonBox::Ok)->click();
+        QCOMPARE(requests.count(), 1);
+        QCOMPARE(readSession(path).input.text, QString());
+    }
     void calculatorTabContextMenuStaysIsolated_data()
     {
         QTest::addColumn<bool>("keyboard");
@@ -1753,6 +1800,11 @@ private slots:
         host.openAction()->trigger();
         auto *native = qobject_cast<QsciScintilla *>(host.tabs->currentWidget());
         QVERIFY(native);
+        host.resize(420, 580);
+        auto *overflow = host.page()->findChild<QToolButton *>(QStringLiteral("headerMoreButton"));
+        QVERIFY(overflow);
+        QTRY_VERIFY(overflow->isVisible());
+        QTRY_COMPARE(host.page()->geometry(), native->rect());
         host.activateWindow();
         host.input()->setFocus();
         QTRY_VERIFY(host.input()->hasFocus());
@@ -1778,6 +1830,11 @@ private slots:
         QCOMPARE(hostAlt1Calls, 1);
         host.tabs->setCurrentWidget(native);
         QTRY_VERIFY(host.input()->hasFocus());
+        host.resize(960, 740);
+        QTRY_VERIFY(!overflow->isVisible());
+        QTRY_COMPARE(host.page()->geometry(), native->rect());
+        QVERIFY(host.page()->findChild<QPushButton *>(QStringLiteral("helpButton"))->isVisible());
+        QCOMPARE(host.ordinary->text(), QStringLiteral("普通文档，不得改动"));
     }
 };
 QTEST_MAIN(PluginTests)
