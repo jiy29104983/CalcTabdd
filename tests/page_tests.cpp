@@ -1403,6 +1403,15 @@ private slots:
         QVERIFY(!details->isHidden());
         QCOMPARE(page.findChild<RecordText *>(QStringLiteral("recordBin"))->toPlainText(), QStringLiteral("BIN  ") + binary);
         QCOMPARE(page.findChild<RecordText *>(QStringLiteral("recordOct"))->toPlainText(), QStringLiteral("OCT  ") + octal);
+        // 直接比较首位数字的可见坐标，覆盖系统等宽字体实际回退为比例字体的环境。
+        const auto firstDigitX = [&page](const char *name) {
+            auto *line = page.findChild<RecordText *>(QString::fromLatin1(name));
+            QTextCursor cursor(line->document());
+            cursor.setPosition(5);
+            return line->viewport()->mapTo(&page, line->cursorRect(cursor).topLeft()).x();
+        };
+        QTRY_COMPARE(firstDigitX("recordHex"), firstDigitX("recordBin"));
+        QTRY_COMPARE(firstDigitX("recordHex"), firstDigitX("recordOct"));
         QCOMPARE(badge->text(), originalBadge);
         QCOMPARE(page.history().count(), 1);
         QCOMPARE(page.history().programmerAnswer().text(), decimal);

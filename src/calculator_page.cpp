@@ -265,14 +265,17 @@ protected:
     }
 };
 
-// 部分 Linux 主题把 FixedFont 映射到比例字体，进制标签和数值必须按字符列对齐。
+// Qt 离屏平台可能把 FixedFont 和通用的 monospace 映射到比例字体。
 QFont formulaFont(const QFont &ui)
 {
     QFont font = QFontDatabase::systemFont(QFontDatabase::FixedFont);
-    if (!QFontInfo(font).fixedPitch())
+    if (!QFontInfo(font).fixedPitch() || QFontMetrics(font).horizontalAdvance(QStringLiteral("BIN"))
+        != QFontMetrics(font).horizontalAdvance(QStringLiteral("HEX")))
     {
-        font.setFamily(QStringLiteral("monospace"));
+        font.setFamilies({QStringLiteral("Consolas"), QStringLiteral("DejaVu Sans Mono"),
+                          QStringLiteral("Courier New"), QStringLiteral("monospace")});
         font.setStyleHint(QFont::Monospace);
+        font.setFixedPitch(true);
     }
     if (ui.pointSizeF() > 0) font.setPointSizeF(qMax(11.0, ui.pointSizeF() + 1));
     else font.setPixelSize(ui.pixelSize() + 1);
@@ -1392,6 +1395,7 @@ void CalculatorPage::appendRecord(const CalculationRecord &entry)
     {
         auto *hex = new RecordText(QStringLiteral("HEX  ") + entry.programmerValue.hexText(), record);
         hex->setObjectName(QStringLiteral("recordHex"));
+        hex->setWordWrapMode(QTextOption::WrapAnywhere);
         hex->setFont(m_input->font());
         values->addWidget(hex);
         auto *toggle = new QToolButton(record);
@@ -1413,6 +1417,7 @@ void CalculatorPage::appendRecord(const CalculationRecord &entry)
         detailsLayout->addWidget(bin);
         auto *oct = new RecordText(QStringLiteral("OCT  ") + entry.programmerValue.octalText(), details);
         oct->setObjectName(QStringLiteral("recordOct"));
+        oct->setWordWrapMode(QTextOption::WrapAnywhere);
         oct->setFont(m_input->font());
         detailsLayout->addWidget(oct);
         values->addWidget(details);
