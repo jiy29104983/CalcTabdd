@@ -2,7 +2,7 @@
 
 **在 notepad-- 里边写边算，让公式与结果一起留在标签页中。**
 
-CalcTabdd 是一个使用 C++14 / Qt 5.15 开发的开源计算器插件。它将每次计算按“公式在上、结果在下”排列，支持十进制计算、自定义公式和程序员整数计算，适合日常计算、重复代入与位运算。名称中的 `dd` 表示 `--`。
+CalcTabdd 是一个使用 C++14 / Qt 5.15 开发的 notepad-- 计算器插件。它将每次计算按“公式在上、结果在下”排列，支持十进制计算、自定义公式和程序员整数计算，适合日常计算、重复代入与位运算。名称中的 `dd` 表示 `--`。
 
 [下载安装](https://github.com/jiy29104983/CalcTabdd/releases) · [快速上手](#快速上手) · [详细使用说明](packaging/README.zh-CN.md) · [v1.0.12 版本说明](docs/releases/v1.0.12.md) · [版本记录](docs/releases/) · [问题反馈](https://github.com/jiy29104983/CalcTabdd/issues)
 
@@ -216,4 +216,6 @@ ctest --test-dir build/local -C Release --output-on-failure --no-tests=error
 
 ## 许可证
 
-本项目采用 **GNU GPL v3.0 or later**，详见 [LICENSE](LICENSE)。
+CalcTabdd 当前源码和文档中的原创内容采用 [MIT + NO CLAUDE License（MITNC-1.0）](LICENSE)。这是一份源码可用许可证，授权范围排除了 Anthropic 及第 2 条列明的其他主体。再分发、再许可和衍生作品均须保留该限制。
+
+已发布的 [v1.0.12](https://github.com/jiy29104983/CalcTabdd/blob/v1.0.12/LICENSE) 及更早版本仍适用原有的 GNU GPL v3.0 或更高版本。请以所用源码或安装包随附的 `LICENSE` 为准。notepad--、Qt 和 QScintilla 各自的许可不受影响。
