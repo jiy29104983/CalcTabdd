@@ -5033,7 +5033,7 @@ private slots:
         const QString text = about->findChild<QTextBrowser *>()->toPlainText();
         QVERIFY(text.contains(QStringLiteral(CALCTABDD_VERSION)));
         QVERIFY(text.contains(QStringLiteral("notepad-- 标签页计算器")));
-        QVERIFY(text.contains(QStringLiteral("GNU GPL v3.0 or later")));
+        QVERIFY(text.contains(QStringLiteral("MIT + NO CLAUDE (MITNC-1.0)")));
         const QString directory = qEnvironmentVariable("CALCTABDD_SCREENSHOT_DIR");
         if (!directory.isEmpty())
         {

@@ -216,7 +216,7 @@ void showCalculatorAbout(QWidget *owner)
             "<h1 align=\"center\" style=\"margin: 8px 0 3px 0;\">CalcTabdd</h1>"
             "<p align=\"center\" style=\"margin-top: 0;\">notepad-- 标签页计算器</p>"
             "<p align=\"center\" style=\"color: %1; margin-top: 16px;\">版本 %2<br>"
-            "GNU GPL v3.0 or later</p>")
+            "MIT + NO CLAUDE (MITNC-1.0)</p>")
             .arg(muted, QStringLiteral(CALCTABDD_VERSION)));
     });
     layout->addWidget(text);
