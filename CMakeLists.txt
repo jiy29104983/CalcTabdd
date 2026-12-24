@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.16)
-project(CalcTabdd VERSION 1.0.12 LANGUAGES CXX)
+project(CalcTabdd VERSION 1.0.13 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 14)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -48,6 +48,7 @@ foreach(target calctabdd_core calctabdd)
     endif()
 endforeach()
 install(TARGETS calctabdd RUNTIME DESTINATION plugin LIBRARY DESTINATION plugin)
+install(FILES LICENSE DESTINATION "share/licenses/${PROJECT_NAME}")
 
 if(BUILD_TESTING)
     find_package(Qt5 5.15 REQUIRED COMPONENTS Test)

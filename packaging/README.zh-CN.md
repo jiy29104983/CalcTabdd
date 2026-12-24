@@ -1,12 +1,14 @@
-# CalcTabdd 1.0.12 安装与使用说明
+# CalcTabdd 1.0.13 安装与使用说明
 
 ## 安装
 
-1. 退出所有 notepad-- 窗口。
-2. 把本包的 `plugin/calctabdd.dll` 放入 notepad-- 安装目录的 `plugin` 子目录，升级时替换旧 DLL。请保留宿主自带的 Qt DLL。
-3. 启动宿主，选择 **插件 → CalcTabdd 计算器 → 打开计算器**。在同一菜单的 **关于 CalcTabdd** 中核对版本 **1.0.12**。
+本包面向 **Windows x64 / Qt 5.15.2 / MSVC v142**。根据插件接口和运行库比对，notepad-- 3.9.4 的普通安装版和绿色版预计兼容，尚未在 Windows 实机验证。**Qt 6.6.0 版（文件名含 `qt6`）与本包不兼容。**
 
-安装包面向 Windows x64，目标运行库为 Qt 5.15.2 / MSVC v142。每个宿主窗口有独立的计算器，重复打开会返回已有标签。
+1. 退出所有 notepad-- 窗口。
+2. 把本包的 `plugin/calctabdd.dll` 放入 `Notepad--.exe` 所在目录的 `plugin` 子目录，升级时替换旧 DLL。请保留宿主自带的 Qt DLL。
+3. 启动宿主，选择 **插件 → CalcTabdd 计算器 → 打开计算器**。在同一菜单的 **关于 CalcTabdd** 中核对版本 **1.0.13**。
+
+每个宿主窗口有独立的计算器，重复打开会返回已有标签。
 
 ## 开始计算
 

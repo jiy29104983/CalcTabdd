@@ -1,4 +1,4 @@
-"""Verify the exact install payload, checksum, x64 PE exports and test provenance."""
+"""Verify a Windows package from the source checkout used to build it."""
 import argparse
 import hashlib
 import json
@@ -48,6 +48,8 @@ def verify_pe(data):
 
 
 def main():
+    if not __debug__:
+        raise RuntimeError('Package verification requires Python assertions')
     parser = argparse.ArgumentParser()
     parser.add_argument('archive', type=Path)
     parser.add_argument('--commit', required=True)
@@ -56,10 +58,22 @@ def main():
     checksum, filename = Path(str(args.archive) + '.sha256').read_text(encoding='utf-8-sig').split()
     assert checksum == digest and filename == args.archive.name, 'ZIP checksum mismatch'
     with zipfile.ZipFile(args.archive) as package:
-        files = {name.replace('\\', '/') for name in package.namelist() if not name.endswith('/')}
+        lookup = {}
+        for member in package.infolist():
+            name = member.filename.replace('\\', '/')
+            if name.endswith('/'):
+                continue
+            if name in lookup:
+                raise ValueError(f'Duplicate package file: {name}')
+            lookup[name] = member
         expected = {'plugin/calctabdd.dll', 'README.md', 'LICENSE', 'TESTING.md', 'CHANGELOG.md', 'BUILD-INFO.json'}
-        assert files == expected, f'Unexpected package files: {files ^ expected}'
-        lookup = {name.replace('\\', '/'): name for name in package.namelist()}
+        assert lookup.keys() == expected, f'Unexpected package files: {lookup.keys() ^ expected}'
+        # Windows packaging and Linux release verification can use different line endings.
+        source_license = Path(__file__).resolve().parents[1] / 'LICENSE'
+        expected_license = source_license.read_bytes().replace(b'\r\n', b'\n')
+        packaged_license = package.read(lookup['LICENSE']).replace(b'\r\n', b'\n')
+        if not expected_license.strip() or packaged_license != expected_license:
+            raise ValueError('Package LICENSE is empty or differs from the source LICENSE')
         info = json.loads(package.read(lookup['BUILD-INFO.json']).decode('utf-8-sig'))
         assert info['commit'] == args.commit, 'Package source commit mismatch'
         assert info['qt'] == '5.15.2' and info['architecture'] == 'x64'

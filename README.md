@@ -4,7 +4,7 @@
 
 CalcTabdd 是一个使用 C++14 / Qt 5.15 开发的 notepad-- 计算器插件。它将每次计算按“公式在上、结果在下”排列，支持十进制计算、自定义公式和程序员整数计算，适合日常计算、重复代入与位运算。名称中的 `dd` 表示 `--`。
 
-[下载安装](https://github.com/jiy29104983/CalcTabdd/releases) · [快速上手](#快速上手) · [详细使用说明](packaging/README.zh-CN.md) · [v1.0.12 版本说明](docs/releases/v1.0.12.md) · [版本记录](docs/releases/) · [问题反馈](https://github.com/jiy29104983/CalcTabdd/issues)
+[下载 v1.0.13](https://github.com/jiy29104983/CalcTabdd/releases/tag/v1.0.13) · [快速上手](#快速上手) · [详细使用说明](https://github.com/jiy29104983/CalcTabdd/blob/v1.0.13/packaging/README.zh-CN.md) · [v1.0.13 版本说明](https://github.com/jiy29104983/CalcTabdd/blob/v1.0.13/docs/releases/v1.0.13.md) · [版本记录](docs/releases/) · [问题反馈](https://github.com/jiy29104983/CalcTabdd/issues)
 
 ## 界面预览
 
@@ -26,13 +26,13 @@ CalcTabdd 是一个使用 C++14 / Qt 5.15 开发的 notepad-- 计算器插件。
 
 ## 安装
 
-本文介绍 **v1.0.12**。预编译包面向 **Windows x64**，包内 `BUILD-INFO.json` 记录了对应的源码提交。
+CalcTabdd **v1.0.13** 面向 **Windows x64 / Qt 5.15.2 / MSVC v142**。根据插件接口和运行库比对，[notepad-- 3.9.4](https://gitee.com/cxasm/notepad--/releases/tag/v3.9.4) 的普通安装版和绿色版预计兼容，尚未在 Windows 实机验证。**Qt 6.6.0 版（文件名含 `qt6`）与此 DLL 不兼容。**
 
-1. 在 [Releases](https://github.com/jiy29104983/CalcTabdd/releases) 下载 Windows x64 ZIP 安装包。
-2. 退出所有 notepad-- 窗口，将包内 `plugin/calctabdd.dll` 放入 notepad-- 安装目录的 `plugin` 文件夹。
-3. 重启 notepad--，选择 **插件 → CalcTabdd 计算器 → 打开计算器**。可在同一菜单的 **关于 CalcTabdd** 核对版本。
+1. 在 [v1.0.13 发布页](https://github.com/jiy29104983/CalcTabdd/releases/tag/v1.0.13) 下载 Windows x64 ZIP 安装包。
+2. 退出所有 notepad-- 窗口，将包内 `plugin/calctabdd.dll` 放入 `Notepad--.exe` 所在目录的 `plugin` 文件夹。请保留宿主自带的 Qt DLL。
+3. 重启 notepad--，选择 **插件 → CalcTabdd 计算器 → 打开计算器**。可在同一菜单的 **关于 CalcTabdd** 核对版本 **1.0.13**。
 
-目标运行库为 **Qt 5.15.2 / MSVC v142**，请使用匹配的宿主架构和运行库，不要覆盖宿主的 Qt DLL。不同宿主版本的使用情况可参照[使用检查清单](packaging/TESTING.zh-CN.md)确认。
+可按 [v1.0.13 使用检查清单](https://github.com/jiy29104983/CalcTabdd/blob/v1.0.13/packaging/TESTING.zh-CN.md) 验证插件。其他版本请参照对应安装包中的 `README.md` 和 `TESTING.md`，源码提交见 `BUILD-INFO.json`。
 
 升级时退出宿主并替换 DLL；卸载时退出宿主并删除 `plugin/calctabdd.dll`。自行保存的会话文件会保留。
 
@@ -121,7 +121,7 @@ CalcTabdd 是一个使用 C++14 / Qt 5.15 开发的 notepad-- 计算器插件。
 位宽和类型旁有 **^ 异或** 提醒。悬停顶部 `ans` 可查看对应的十六进制值及原位宽、符号设置，点击或按 **Ctrl+Shift+C** 可复制十进制数值。
 按 **F1** 打开当前模式的帮助，也可切换查看普通／自定义或程序员规则。
 程序员帮助可搜索“异或”“回绕”“ans”“会话”，分别查看整数操作和范围限制。
-全部 8 种中文补全模板、整数边界及保存失败处理见[详细使用说明](packaging/README.zh-CN.md#程序员模式)。
+全部 8 种中文补全模板、整数边界及保存失败处理见[详细使用说明](https://github.com/jiy29104983/CalcTabdd/blob/v1.0.13/packaging/README.zh-CN.md#程序员模式)。
 
 在记录右侧的 **更多** 菜单中，“复制纯数值”复制十进制，“复制 HEX／BIN／OCT”带进制前缀，
 去掉分组和视觉换行。例如 8 位有符号 -1 复制 BIN 为 `0b11111111`。
@@ -181,9 +181,11 @@ TXT／Markdown 支持三种模式的混合历史。程序员记录始终使用�
 
 保存失败时，即使收起详情，按钮仍显示“未保存”。计算器标签右键菜单里的 **关闭计算器** 会在保存失败时提醒，宿主直接关页或退出可能跳过该提示。请在重试或另存成功后再关闭。导出时请另选 TXT 或 Markdown 文件，不能覆盖会话文件及其锁。
 
-自动保存的会话最多 10,000 条、16 MiB。满 10,000 条后再次提交，可选择新文件保留草稿和设置，旧文件保留原记录，新会话从空历史和两类 `ans = 0` 开始，需要重新提交。超出字节上限时，可缩短草稿或先导出记录，再确认停止保存以保留原文件。更多操作细节见[详细使用说明](packaging/README.zh-CN.md)。
+自动保存的会话最多 10,000 条、16 MiB。满 10,000 条后再次提交，可选择新文件保留草稿和设置，旧文件保留原记录，新会话从空历史和两类 `ans = 0` 开始，需要重新提交。超出字节上限时，可缩短草稿或先导出记录，再确认停止保存以保留原文件。更多操作细节见[详细使用说明](https://github.com/jiy29104983/CalcTabdd/blob/v1.0.13/packaging/README.zh-CN.md#本地会话保存与恢复)。
 
 ## 开发与构建
+
+从 `main` 构建开发版时，请参阅主分支的[使用说明](https://github.com/jiy29104983/CalcTabdd/blob/main/packaging/README.zh-CN.md)和[检查清单](https://github.com/jiy29104983/CalcTabdd/blob/main/packaging/TESTING.zh-CN.md)。
 
 依赖 **C++14 编译器、CMake 3.16+、Qt 5.15 开发包**；运行自动化测试还需要 Qt Test。
 
@@ -196,6 +198,8 @@ ctest --test-dir build/local -C Release --output-on-failure --no-tests=error
 ```
 
 若 CMake 无法找到 Qt，在配置命令中添加 `-DCMAKE_PREFIX_PATH=/path/to/Qt`。以上流程启用引擎和页面测试；宿主集成测试还需设置 `CALCTABDD_HOST_SOURCE_DIR`，指向 [notepad-- 源码](https://github.com/cxasm/notepad--)。宿主依赖的固定版本和 Windows x64 / MSVC v142 构建配置见 [Windows 工作流](.github/workflows/windows.yml)。本地页面测试不能替代 Windows 宿主中的插件加载与交互验证。
+
+使用 `cmake --install` 时，插件安装到 `plugin/`，许可证安装到 `share/licenses/CalcTabdd/LICENSE`。Windows ZIP 将 `LICENSE` 放在包的根目录。验包脚本会比对许可证全文，请在构建该包的源码版本下运行。
 
 日常推送和手动运行工作流执行构建、测试及安装包校验，产物保存在 Actions 中，不自动创建 Release。
 正式发布由维护者按需推送与项目版本一致的 `v<版本>` 标签触发，验证通过后发布正式 Release；不再生成预发布。
@@ -216,6 +220,6 @@ ctest --test-dir build/local -C Release --output-on-failure --no-tests=error
 
 ## 许可证
 
-CalcTabdd 当前源码和文档中的原创内容采用 [MIT + NO CLAUDE License（MITNC-1.0）](LICENSE)。这是一份源码可用许可证，授权范围排除了 Anthropic 及第 2 条列明的其他主体。再分发、再许可和衍生作品均须保留该限制。
+从正式版 v1.0.13 起，CalcTabdd 源码和文档中的原创内容采用 [MIT + NO CLAUDE License（MITNC-1.0）](https://github.com/jiy29104983/CalcTabdd/blob/v1.0.13/LICENSE)。这是一份源码可用许可证，授权范围排除了 Anthropic 及第 2 条列明的其他主体。再分发、再许可和衍生作品均须保留该限制。
 
 已发布的 [v1.0.12](https://github.com/jiy29104983/CalcTabdd/blob/v1.0.12/LICENSE) 及更早版本仍适用原有的 GNU GPL v3.0 或更高版本。请以所用源码或安装包随附的 `LICENSE` 为准。notepad--、Qt 和 QScintilla 各自的许可不受影响。
