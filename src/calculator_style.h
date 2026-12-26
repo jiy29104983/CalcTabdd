@@ -12,6 +12,7 @@ namespace CalculatorStyle {
 QColor blend(const QColor &base, const QColor &ink, int percent);
 void prepareButton(QAbstractButton *button);
 QPalette palette(const QPalette &source);
+QPalette surfacePalette(const QWidget *widget);
 QString sheet(const QPalette &source, const QFont &font);
 void applyDialog(QDialog *dialog, const QPalette &source);
 }

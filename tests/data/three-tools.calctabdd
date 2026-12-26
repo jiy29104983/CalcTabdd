@@ -1,0 +1,397 @@
+{
+    "answer": {
+        "kind": "decimal",
+        "sources": [
+        ],
+        "text": "48.5"
+    },
+    "customInput": {
+        "anchor": 5,
+        "customDefinition": "P=round((1-rate/100)*qty*price,2)",
+        "mode": "custom",
+        "position": 5,
+        "programmerConfig": {
+            "bitWidth": 32,
+            "isSigned": false
+        },
+        "text": "rate=\nqty=18\nprice=79.9"
+    },
+    "draft": {
+        "anchor": 0,
+        "customDefinition": "",
+        "mode": "normal",
+        "position": 0,
+        "programmerConfig": {
+            "bitWidth": 32,
+            "isSigned": false
+        },
+        "text": ""
+    },
+    "format": "CalcTabdd.Session",
+    "historyPosition": -1,
+    "input": {
+        "anchor": 6,
+        "customDefinition": "",
+        "mode": "normal",
+        "position": 7,
+        "programmerConfig": {
+            "bitWidth": 32,
+            "isSigned": false
+        },
+        "text": "round(0, 2)"
+    },
+    "normalInput": {
+        "anchor": 6,
+        "customDefinition": "",
+        "mode": "normal",
+        "position": 7,
+        "programmerConfig": {
+            "bitWidth": 32,
+            "isSigned": false
+        },
+        "text": "round(0, 2)"
+    },
+    "programmerAnswer": {
+        "bits": "5a12c320",
+        "config": {
+            "bitWidth": 32,
+            "isSigned": true
+        },
+        "kind": "integer",
+        "sources": [
+        ]
+    },
+    "programmerInput": {
+        "anchor": 0,
+        "customDefinition": "",
+        "mode": "programmer",
+        "position": 10,
+        "programmerConfig": {
+            "bitWidth": 32,
+            "isSigned": true
+        },
+        "text": "0x5A12C320"
+    },
+    "recalledInputs": {
+    },
+    "records": [
+        {
+            "answerBefore": {
+                "kind": "decimal",
+                "sources": [
+                ],
+                "text": "0"
+            },
+            "customDefinition": "",
+            "error": 0,
+            "errorLength": 0,
+            "errorPosition": -1,
+            "expression": "18500 / 1000",
+            "id": "1",
+            "mode": "normal",
+            "ok": true,
+            "parameterInput": "",
+            "value": {
+                "kind": "decimal",
+                "sources": [
+                ],
+                "text": "18.5"
+            }
+        },
+        {
+            "answerBefore": {
+                "kind": "decimal",
+                "sources": [
+                ],
+                "text": "18.5"
+            },
+            "customDefinition": "",
+            "error": 0,
+            "errorLength": 0,
+            "errorPosition": -1,
+            "expression": "24000 / 1000",
+            "id": "2",
+            "mode": "normal",
+            "ok": true,
+            "parameterInput": "",
+            "value": {
+                "kind": "decimal",
+                "sources": [
+                ],
+                "text": "24"
+            }
+        },
+        {
+            "answerBefore": {
+                "kind": "decimal",
+                "sources": [
+                ],
+                "text": "24"
+            },
+            "customDefinition": "",
+            "error": 0,
+            "errorLength": 0,
+            "errorPosition": -1,
+            "expression": "21000 / 1000",
+            "id": "3",
+            "mode": "normal",
+            "ok": true,
+            "parameterInput": "",
+            "value": {
+                "kind": "decimal",
+                "sources": [
+                ],
+                "text": "21"
+            }
+        },
+        {
+            "answerBefore": {
+                "kind": "decimal",
+                "sources": [
+                ],
+                "text": "21"
+            },
+            "customDefinition": "",
+            "error": 0,
+            "errorLength": 0,
+            "errorPosition": -1,
+            "expression": "32500 / 1000",
+            "id": "4",
+            "mode": "normal",
+            "ok": true,
+            "parameterInput": "",
+            "value": {
+                "kind": "decimal",
+                "sources": [
+                ],
+                "text": "32.5"
+            }
+        },
+        {
+            "answerBefore": {
+                "kind": "decimal",
+                "sources": [
+                ],
+                "text": "32.5"
+            },
+            "customDefinition": "",
+            "error": 0,
+            "errorLength": 0,
+            "errorPosition": -1,
+            "expression": "29000 / 1000",
+            "id": "5",
+            "mode": "normal",
+            "ok": true,
+            "parameterInput": "",
+            "value": {
+                "kind": "decimal",
+                "sources": [
+                ],
+                "text": "29"
+            }
+        },
+        {
+            "answerBefore": {
+                "kind": "decimal",
+                "sources": [
+                ],
+                "text": "29"
+            },
+            "customDefinition": "",
+            "error": 0,
+            "errorLength": 0,
+            "errorPosition": -1,
+            "expression": "27000 / 1000",
+            "id": "6",
+            "mode": "normal",
+            "ok": true,
+            "parameterInput": "",
+            "value": {
+                "kind": "decimal",
+                "sources": [
+                ],
+                "text": "27"
+            }
+        },
+        {
+            "answerBefore": {
+                "kind": "decimal",
+                "sources": [
+                ],
+                "text": "27"
+            },
+            "customDefinition": "Seconds=ms/1000",
+            "error": 0,
+            "errorLength": 0,
+            "errorPosition": -1,
+            "expression": "Seconds=35000/1000",
+            "id": "7",
+            "mode": "custom",
+            "ok": true,
+            "parameterInput": "ms=35000",
+            "value": {
+                "kind": "decimal",
+                "sources": [
+                ],
+                "text": "35"
+            }
+        },
+        {
+            "answerBefore": {
+                "kind": "decimal",
+                "sources": [
+                ],
+                "text": "35"
+            },
+            "customDefinition": "",
+            "error": 0,
+            "errorLength": 0,
+            "errorPosition": -1,
+            "expression": "42000 / 1000",
+            "id": "8",
+            "mode": "normal",
+            "ok": true,
+            "parameterInput": "",
+            "value": {
+                "kind": "decimal",
+                "sources": [
+                ],
+                "text": "42"
+            }
+        },
+        {
+            "answerBefore": {
+                "kind": "decimal",
+                "sources": [
+                ],
+                "text": "42"
+            },
+            "customDefinition": "",
+            "error": 0,
+            "errorLength": 0,
+            "errorPosition": -1,
+            "expression": "38000 / 1000",
+            "id": "9",
+            "mode": "normal",
+            "ok": true,
+            "parameterInput": "",
+            "value": {
+                "kind": "decimal",
+                "sources": [
+                ],
+                "text": "38"
+            }
+        },
+        {
+            "answerBefore": {
+                "kind": "decimal",
+                "sources": [
+                ],
+                "text": "38"
+            },
+            "customDefinition": "",
+            "error": 0,
+            "errorLength": 0,
+            "errorPosition": -1,
+            "expression": "43500 / 1000",
+            "id": "10",
+            "mode": "normal",
+            "ok": true,
+            "parameterInput": "",
+            "value": {
+                "kind": "decimal",
+                "sources": [
+                ],
+                "text": "43.5"
+            }
+        },
+        {
+            "answerBefore": {
+                "kind": "decimal",
+                "sources": [
+                ],
+                "text": "43.5"
+            },
+            "customDefinition": "",
+            "error": 0,
+            "errorLength": 0,
+            "errorPosition": -1,
+            "expression": "39000 / 1000",
+            "id": "11",
+            "mode": "normal",
+            "ok": true,
+            "parameterInput": "",
+            "value": {
+                "kind": "decimal",
+                "sources": [
+                ],
+                "text": "39"
+            }
+        },
+        {
+            "answerBefore": {
+                "kind": "decimal",
+                "sources": [
+                ],
+                "text": "39"
+            },
+            "customDefinition": "",
+            "error": 0,
+            "errorLength": 0,
+            "errorPosition": -1,
+            "expression": "48500 / 1000",
+            "id": "12",
+            "mode": "normal",
+            "ok": true,
+            "parameterInput": "",
+            "value": {
+                "kind": "decimal",
+                "sources": [
+                ],
+                "text": "48.5"
+            }
+        },
+        {
+            "answerBefore": {
+                "kind": "decimal",
+                "sources": [
+                ],
+                "text": "48.5"
+            },
+            "customDefinition": "",
+            "error": 0,
+            "errorLength": 0,
+            "errorPosition": -1,
+            "expression": "0x5A12C300 | 0x20",
+            "id": "13",
+            "mode": "programmer",
+            "ok": true,
+            "parameterInput": "",
+            "programmerAnswerBefore": {
+                "bits": "00000000",
+                "config": {
+                    "bitWidth": 32,
+                    "isSigned": false
+                },
+                "kind": "integer",
+                "sources": [
+                ]
+            },
+            "programmerConfig": {
+                "bitWidth": 32,
+                "isSigned": true
+            },
+            "value": {
+                "bits": "5a12c320",
+                "config": {
+                    "bitWidth": 32,
+                    "isSigned": true
+                },
+                "kind": "integer",
+                "sources": [
+                ]
+            }
+        }
+    ],
+    "version": 4
+}

@@ -1,4 +1,5 @@
 #include "numeric_test_helpers.h"
+#include "number_series.h"
 #include "expression_engine.h"
 #include "programmer_engine.h"
 #include "decimal_value.h"
@@ -73,6 +74,11 @@ private slots:
             {"sum(0.1,0.2,0.3)", "0.6"}, {"sum(-0)", "-0"},
             {"sum(9007199254740993,1,-1)", "9007199254740993"},
             {"avg(0.1,0.2,0.3)", "0.2"}, {"avg(7)", "7"},
+            {"median(1,100,2,3)", "2.5"}, {"MEDIAN(1,-3,1,0,0)", "0"},
+            {"median(-0)", "-0"}, {"median(0,-0,0)", "-0"},
+            {"median(-3.5,-5,-2,-7)", "-4.25"},
+            {"median(9007199254740994,9007199254740992,9007199254740993)", "9007199254740993"},
+            {"median(1e999,-1e999,1e-999)", "1e-999"},
             {"min(4,3,-2,1)", "-2"}, {"max(4,3,-2,1)", "4"},
             {"min(-0,0,0)", "-0"}, {"max(0,-0,-0)", "0"},
             {"SuM(TrUnC(2.9),CbRt(-8),RoUnD(1.25,1))", "1.3"}
@@ -88,6 +94,137 @@ private slots:
         QVERIFY2(result.ok, qPrintable(result.text));
         QCOMPARE(result.value, decimalNumber(expected));
         QCOMPARE(result.text, expected);
+    }
+    void medianPreservesSourcesAndChecksAllArguments()
+    {
+        const auto mixed = ExpressionEngine::evaluate(QStringLiteral("median(1/3,sin(0),2,4,6)"));
+        QVERIFY(mixed.ok && mixed.value.isBinary());
+        QCOMPARE(asDouble(mixed.value), 2.0);
+        QCOMPARE(mixed.value.sources(), unsigned(NumericValue::Rounded | NumericValue::Approximate | NumericValue::ConversionLoss));
+        const auto even = ExpressionEngine::evaluate(QStringLiteral("median(9,1,sin(0),2)"));
+        QCOMPARE(even.value, binaryNumber(1.5));
+        const auto rounded = ExpressionEngine::evaluate(QStringLiteral("median(1/3,1,2)"));
+        QCOMPARE(rounded.text, QStringLiteral("1"));
+        QCOMPARE(rounded.value.sources(), unsigned(NumericValue::Rounded));
+        const QString overflow = QStringLiteral("median(sin(0),1,1e999)");
+        const auto failure = ExpressionEngine::evaluate(overflow);
+        QCOMPARE(failure.error, CalculationError::Overflow);
+        QCOMPARE(overflow.mid(failure.errorPosition, failure.errorLength), QStringLiteral("1e999"));
+        QCOMPARE(ExpressionEngine::evaluate(QStringLiteral("median(9e999,9e999)")).error, CalculationError::Overflow);
+        QVector<NumericValue> values = {decimalNumber("3"), decimalNumber("2"), decimalNumber("1")};
+        QVERIFY(NumericValue::function(QStringLiteral("median"), values, values[0]).ok());
+        QCOMPARE(values.first(), decimalNumber("2"));
+        const auto sentinel = values.first();
+        QVERIFY(!NumericValue::function(QStringLiteral("median"), {binaryNumber(0), decimalNumber("1e-999")}, values[0]).ok());
+        QCOMPARE(values.first(), sentinel);
+    }
+    void seriesInputValidation()
+    {
+        QVector<NumericValue> values;
+        QVERIFY(NumberSeries::parse(QStringLiteral(" .5\t-0, +2.1e2，\n -3.25 \n"), false, values).message.isEmpty());
+        QCOMPARE(values.size(), 4);
+        QCOMPARE(values.at(0), decimalNumber("0.5"));
+        QCOMPARE(values.at(1), decimalNumber("-0"));
+        QCOMPARE(values.at(2), decimalNumber("210"));
+        QCOMPARE(values.at(3), decimalNumber("-3.25"));
+        const auto before = values;
+        const QStringList invalid = {" ", "1,,2", "1, ", ",1", "1, ,2", "2+3", "nan", "0xFF", "1e1000",
+                                     "1e-1000", QString(51, '9'), QString(16385, '1'), QStringLiteral("1\n").repeated(257)};
+        for (const auto &text : invalid)
+        {
+            const auto error = NumberSeries::parse(text, false, values);
+            QVERIFY2(!error.message.isEmpty(), qPrintable(text));
+            QVERIFY(error.position >= 0 && error.position + error.length <= text.size());
+            QCOMPARE(values, before);
+        }
+        const auto error = NumberSeries::parse(QStringLiteral(" 1\n\n   2  3\n"), true, values);
+        QVERIFY(error.message.contains(QStringLiteral("第 3 行")));
+        QCOMPARE(error.position, 10);
+        QCOMPARE(error.length, 1);
+        QVERIFY(!NumberSeries::parse(QStringLiteral("1,2"), true, values).message.isEmpty());
+        QVERIFY(NumberSeries::parse(QStringLiteral(".25 \r\n\n-3.0e-4 \n"), true, values).message.isEmpty());
+        QCOMPARE(values.size(), 2);
+        QCOMPARE(values.last(), decimalNumber("-0.0003"));
+    }
+    void seriesStepsAreExactAndAtomic()
+    {
+        QString generated;
+        QVERIFY(NumberSeries::generate(QStringLiteral("0.3"), QStringLiteral("-.1"), 5, generated).isEmpty());
+        QCOMPARE(generated, QStringLiteral("0.3\n0.2\n0.1\n0\n-0.1"));
+        const auto before = generated;
+        for (int count : {-1, 0, 257})
+            QVERIFY(!NumberSeries::generate("1", "2", count, generated).isEmpty());
+        QVERIFY(!NumberSeries::generate("9e999", "1e999", 2, generated).isEmpty());
+        QVERIFY(!NumberSeries::generate("1e50", "1", 2, generated).isEmpty());
+        QVERIFY(!NumberSeries::generate("x", "1", 2, generated).isEmpty());
+        QVERIFY(!NumberSeries::generate("0", "ans", 2, generated).isEmpty());
+        QCOMPARE(generated, before);
+        QVERIFY(NumberSeries::generate("-5", "0.02", 256, generated).isEmpty());
+        QVector<NumericValue> values;
+        QVERIFY(NumberSeries::parse(generated, true, values).message.isEmpty());
+        QCOMPARE(values.size(), 256);
+        QCOMPARE(values.last(), decimalNumber("0.1"));
+    }
+    void seriesStatisticsRoundTrip_data()
+    {
+        QTest::addColumn<QString>("data");
+        QTest::newRow("single") << QStringLiteral("-3");
+        QTest::newRow("zeros") << QStringLiteral("-0 0 -0 0");
+        QTest::newRow("decimals") << QStringLiteral("0.1,0.2,-0.3,0.01");
+        QTest::newRow("division") << QStringLiteral("1 2 4");
+        QTest::newRow("large") << QStringLiteral("9007199254740993 9007199254740995 9007199254740994");
+        QTest::newRow("precision") << QStringLiteral("1e50 1 2");
+        QTest::newRow("overflow") << QStringLiteral("9e999 9e999");
+        QTest::newRow("range-overflow") << QStringLiteral("9e999 -9e999");
+        QTest::newRow("maximum") << QStringLiteral("1 ").repeated(256);
+    }
+    void seriesStatisticsRoundTrip()
+    {
+        QFETCH(QString, data);
+        QVector<NumericValue> values;
+        QVERIFY(NumberSeries::parse(data, false, values).message.isEmpty());
+        const auto stats = NumberSeries::summarize(values);
+        QCOMPARE(stats.size(), 6);
+        for (const auto &item : stats)
+        {
+            const auto replay = ExpressionEngine::evaluate(item.expression);
+            QCOMPARE(replay.ok, item.error.isEmpty());
+            if (replay.ok)
+            {
+                QCOMPARE(replay.value, item.value);
+                const auto operand = ExpressionEngine::evaluate(item.expression + QStringLiteral("*1"));
+                QVERIFY(operand.ok);
+                QCOMPARE(operand.value, item.value);
+            }
+        }
+        if (data == QStringLiteral("1e50 1 2"))
+        {
+            QVERIFY(!stats[0].error.isEmpty() && !stats[1].error.isEmpty());
+            QCOMPARE(stats[2].value, decimalNumber("2"));
+            QCOMPARE(stats[3].value, decimalNumber("1"));
+        }
+    }
+    void parameterTrialKeepsInputAndAnswerFrozen()
+    {
+        CustomFormula formula;
+        QVERIFY(CustomFormula::parse(QStringLiteral("P=ans+K/x^2"), formula).isEmpty());
+        NumberSeries::Trial trial;
+        const QString parameters = QStringLiteral("  x = -1.5  \n\n K= 8 ");
+        const auto original = decimalNumber("2.5");
+        QVERIFY(trial.prepare(formula, parameters, "x", original).isEmpty());
+        QCOMPARE(parameters.mid(trial.position(), trial.length()), QStringLiteral("-1.5"));
+        QCOMPARE(trial.evaluate(decimalNumber("-2")).value, decimalNumber("4.5"));
+        QCOMPARE(trial.evaluate(decimalNumber("0")).error, CalculationError::DivisionByZero);
+        QCOMPARE(trial.evaluate(decimalNumber("4")).value, decimalNumber("3"));
+        QVERIFY(trial.prepare(formula, "K=8\nx=", "x", original).isEmpty());
+        QCOMPARE(trial.position(), 6);
+        QCOMPARE(trial.length(), 0);
+        QCOMPARE(trial.evaluate(decimalNumber("1")).value, decimalNumber("10.5"));
+        for (const QString &input : QStringList{"", "x=", "x=1 K=2", "x=\nK=8\nx=2", "x=\nK=nan", "K=0\nz=1\nx="})
+        {
+            QVERIFY2(!trial.prepare(formula, input, "x", original).isEmpty(), qPrintable(input));
+            QVERIFY(!trial.evaluate(original).ok);
+        }
     }
     void expandedScientificFunctions_data()
     {
@@ -171,7 +308,7 @@ private slots:
     {
         const QStringList invalid = {"round()", "round(1,2,3)", "log()", "log(2,3,4)",
             "atan2(1)", "atan2(1,2,3)", "sum()", "avg()", "min(1)", "max(1)",
-            "sum(,1)", "sum(1,)", "avg(1,,2)"};
+            "sum(,1)", "sum(1,)", "avg(1,,2)", "median()", "median(2,)"};
         for (const auto &formula : invalid)
         {
             const auto result = ExpressionEngine::evaluate(formula);
@@ -182,7 +319,8 @@ private slots:
         }
         QStringList arguments;
         for (int i = 0; i < 256; ++i) arguments.append(QStringLiteral("1"));
-        for (const QString &function : {QStringLiteral("sum"), QStringLiteral("avg"), QStringLiteral("min"), QStringLiteral("max")})
+        for (const QString &function : {QStringLiteral("sum"), QStringLiteral("avg"), QStringLiteral("min"),
+                                        QStringLiteral("max"), QStringLiteral("median")})
         {
             const QString formula = function + QLatin1Char('(') + arguments.join(QLatin1Char(',')) + QLatin1Char(')');
             const auto result = ExpressionEngine::evaluate(formula);
@@ -289,7 +427,7 @@ private slots:
     }
     void newFunctionNamesPreserveCustomParametersAndSessions()
     {
-        const QStringList newNames = {"trunc", "asin", "acos", "atan", "atan2", "cbrt", "rad", "deg", "log2", "hypot", "sum", "avg"};
+        const QStringList newNames = {"trunc", "asin", "acos", "atan", "atan2", "cbrt", "rad", "deg", "log2", "hypot", "sum", "avg", "median"};
         for (const auto &name : newNames)
         {
             CustomFormula named, parameter;
@@ -3316,7 +3454,7 @@ private slots:
             const auto result = ExpressionEngine::evaluate(formula, decimalNumber(QStringLiteral("42")));
             QVERIFY2(result.ok, qPrintable(formula + QStringLiteral(": ") + result.text));
         }
-        QCOMPARE(functions.size(), 26);
+        QCOMPARE(functions.size(), 27);
         QCOMPARE(constants, QSet<QString>({QStringLiteral("pi"), QStringLiteral("e"), QStringLiteral("ans")}));
     }
     void advertisedProgrammerCapabilitiesAreExecutable()

@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.16)
-project(CalcTabdd VERSION 1.0.13 LANGUAGES CXX)
+project(CalcTabdd VERSION 1.1.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 14)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -15,13 +15,21 @@ add_library(calctabdd_core STATIC
     src/programmer_value.cpp src/programmer_value.h
     src/programmer_engine.cpp src/programmer_engine.h
     src/custom_formula.cpp src/custom_formula.h
+    src/number_series.cpp src/number_series.h
     src/calculation_history.cpp src/calculation_history.h
     src/calculation_export.cpp src/calculation_export.h
     src/calculation_session.cpp src/calculation_session.h
     src/calculation_catalog.cpp src/calculation_catalog.h
     src/calculator_style.cpp src/calculator_style.h
+    src/calculator_art.cpp src/calculator_art.h
+    src/series_chart.cpp src/series_chart.h
+    src/tool_dialog.cpp src/tool_dialog.h
+    src/series_dialog.cpp src/series_dialog.h
+    src/bit_editor.cpp src/bit_editor.h
+    src/history_finder.cpp src/history_finder.h
     src/calculator_help.cpp src/calculator_help.h
     src/formula_completion.cpp src/formula_completion.h
+    src/formula_highlighter.cpp src/formula_highlighter.h
     src/calculator_page.cpp src/calculator_page.h
     src/record_text.cpp src/record_text.h
     src/plugin_controller.cpp src/plugin_controller.h src/ndd_plugin_api.h)

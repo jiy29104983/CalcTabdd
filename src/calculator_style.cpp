@@ -66,6 +66,14 @@ QPalette CalculatorStyle::palette(const QPalette &source)
     return colors;
 }
 
+QPalette CalculatorStyle::surfacePalette(const QWidget *widget)
+{
+    // 样式表可能使深层自绘控件退回应用默认调色板。只取当前计算器或工具窗口的配色。
+    while (!widget->isWindow() && widget->objectName() != QStringLiteral("calctabddPage"))
+        widget = widget->parentWidget();
+    return widget->palette();
+}
+
 QString CalculatorStyle::sheet(const QPalette &source, const QFont &font)
 {
     const QPalette colors = palette(source);
@@ -75,8 +83,8 @@ QString CalculatorStyle::sheet(const QPalette &source, const QFont &font)
     const QColor accent = colors.color(QPalette::Highlight);
     const bool dark = background.lightness() < 128;
     const QColor accentInk = dark ? blend(accent, Qt::white, 40) : accent.darker(138);
-    const QColor canvas = dark ? blend(background, Qt::black, 16)
-                               : blend(blend(background, Qt::white, 52), accent, 3);
+    const QColor canvas = dark ? blend(background, Qt::black, 22)
+                               : blend(blend(background, Qt::white, 63), accent, 5);
     // 所有控件共用同一组色值；颜色来自所属窗口，不设置全局应用样式。
     QString css = QStringLiteral(R"(
         QDialog, QLabel, QPushButton, QToolButton, QMenu, QLineEdit, QComboBox, QTabBar, QTextBrowser { font-size: @uiSize; }
@@ -137,25 +145,31 @@ QString CalculatorStyle::sheet(const QPalette &source, const QFont &font)
             background: @hover; color: @muted; border: 1px solid @quietBorder;
             border-radius: 4px; padding: 1px 8px; font-size: @captionSize;
         }
-        QLabel#emptyHistory {
-            color: @muted; padding: 18px 10px;
+        QLabel#emptyHistory { color: @text; padding: 2px 10px; }
+        QPushButton#useExample, QPushButton#openCalculatorTool {
+            background: @accentSoft; border-color: @accentBorder; color: @accentInk;
+            border-radius: 8px; font-weight: bold;
+        }
+        QPushButton#useExample:hover, QPushButton#openCalculatorTool:hover,
+        QPushButton#useExample:focus, QPushButton#openCalculatorTool:focus {
+            background: @accentSoft; border-color: @accent;
         }
         QFrame#calculatorHeader { background: @base; border-bottom: 1px solid @border; }
         QScrollArea#formulaComposerScroll { background: @base; border: none; }
         QFrame#formulaComposer { background: @base; border-top: 1px solid @border; }
-        QFrame#modeSwitcher { background: @quietBg; border: none; border-radius: 7px; }
+        QFrame#modeSwitcher { background: @quietBg; border: 1px solid @quietBorder; border-radius: 9px; }
         QScrollArea#calculationHistory, QWidget#historyCanvas { background: @canvas; border: none; }
         QFrame#calculationRecord {
-            background: transparent; border: none; border-bottom: 1px solid @border; border-left: 3px solid transparent;
+            background: @paper; border: 1px solid @quietBorder; border-radius: 10px;
         }
         QFrame#calculationRecord[latest="true"] {
-            background: @latest; border-left: 3px solid @accent; border-bottom-color: transparent; border-radius: 6px;
+            background: @latest; border-color: @accentBorder; border-left: 4px solid @accent;
         }
         QFrame#calculationRecord[latest="true"] RecordText#recordResult[error="false"],
         QFrame#calculationRecord[latest="true"] QLabel#recordNumber { color: @accentInk; }
         QFrame#calculationRecord[error="true"] {
-            background: @errorCard; border: none;
-            border-left: 3px solid @error; border-radius: 8px;
+            background: @errorCard; border: 1px solid @errorBorder;
+            border-left: 4px solid @error; border-radius: 10px;
         }
         RecordText#recordResult[error="true"], QLabel#customDefinitionError { color: @error; }
         QPushButton, QToolButton {
@@ -174,6 +188,8 @@ QString CalculatorStyle::sheet(const QPalette &source, const QFont &font)
         QPushButton[role="quiet"], QToolButton[role="quiet"] {
             background: transparent; border: 1px solid transparent; color: @muted;
         }
+        QFrame#calculatorHeader QPushButton { padding-left: 7px; padding-right: 7px; }
+        QFrame#calculatorHeader QToolButton { padding-left: 6px; padding-right: 21px; }
         QFrame#calculatorHeader QPushButton:hover, QFrame#calculatorHeader QToolButton:hover,
         QPushButton[role="quiet"]:hover, QToolButton[role="quiet"]:hover {
             background: @hover; color: @text;
@@ -189,11 +205,11 @@ QString CalculatorStyle::sheet(const QPalette &source, const QFont &font)
         }
         QToolButton[modeSegment="true"]:hover { color: @text; background: @quietBg; }
         QToolButton[modeSegment="true"]:checked {
-            background: @accentSoft; color: @accentInk; border: 1px solid transparent; font-weight: bold;
+            background: @paper; color: @accentInk; border: 1px solid @accentBorder; font-weight: bold;
         }
         QToolButton[modeSegment="true"]:focus { border-color: @accent; }
         QPushButton[role="primary"] {
-            background: @accent; color: @accentText; border: 1px solid @accent; font-weight: bold;
+            background: @primary; color: @accentText; border: 1px solid @primary; font-weight: bold;
         }
         QPushButton[role="primary"]:hover { background: @accentHover; border-color: @accentHover; }
         QPushButton[role="primary"]:pressed { background: @accentPressed; border-color: @accentPressed; }
@@ -202,11 +218,11 @@ QString CalculatorStyle::sheet(const QPalette &source, const QFont &font)
         QPushButton[role="danger"]:hover { background: @errorBackground; }
         QPushButton[role="danger"]:focus { border: 2px solid @error; padding: 4px 11px; }
         QPushButton:disabled, QToolButton:disabled { background: @window; color: @disabled; border-color: @border; }
-        QPlainTextEdit, QLineEdit, QTextBrowser, QComboBox {
+        QPlainTextEdit, QLineEdit, QTextBrowser, QComboBox, QSpinBox {
             background: @base; color: @text; border: 1px solid @border;
-            border-radius: 6px; padding: 7px 8px; selection-background-color: @accent; selection-color: @accentText;
+            border-radius: 8px; padding: 7px 8px; selection-background-color: @accent; selection-color: @accentText;
         }
-        QPlainTextEdit:focus, QLineEdit:focus, QTextBrowser:focus, QComboBox:focus { border-color: @accent; }
+        QPlainTextEdit:focus, QLineEdit:focus, QTextBrowser:focus, QComboBox:focus, QSpinBox:focus { border-color: @accent; }
         QComboBox { padding: 5px 8px; }
         QAbstractItemView { background: @base; color: @text; selection-background-color: @accent; selection-color: @accentText; }
         QAbstractItemView#formulaCompletionPopup { border: 1px solid @border; border-radius: 6px; padding: 4px; outline: none; }
@@ -228,6 +244,42 @@ QString CalculatorStyle::sheet(const QPalette &source, const QFont &font)
         QScrollBar::add-line, QScrollBar::sub-line { width: 0; height: 0; }
         QScrollBar::add-page, QScrollBar::sub-page { background: transparent; }
         QToolTip { background: @base; color: @text; border: 1px solid @border; padding: 5px; }
+        QScrollArea#toolScroll, QWidget#toolCanvas { background: @canvas; border: none; }
+        QFrame#toolFooter { background: @paper; border-top: 1px solid @quietBorder; }
+        QFrame#toolCard { background: @paper; border: 1px solid @quietBorder; border-radius: 12px; }
+        QLabel#toolIcon { background: @accentSoft; border: 1px solid @accentBorder; border-radius: 10px; }
+        QLabel#toolTitle { font-size: @titleSize; font-weight: bold; }
+        QLabel#toolSection, QLabel#bitSummary, QLabel#seriesSummary, QLabel#historyMatchCount { font-weight: bold; }
+        QLabel#toolHint, QLabel#toolDescription, QLabel#toolFeedback {
+            color: @muted; font-size: @captionSize;
+        }
+        QLabel#toolFeedback[error="true"] { color: @error; }
+        QLabel#radixLabel { color: @accentInk; font-size: @captionSize; font-weight: bold; }
+        QLabel#nibbleHex {
+            background: @accentSoft; border-radius: 4px; color: @accentInk; font-weight: bold; font-size: @captionSize;
+        }
+        RecordText#seriesDetail, RecordText#trialFormula, RecordText[readout="true"], RecordText#historyPreview,
+        RecordText#seriesPoint, RecordText#trialFixed {
+            background: transparent; border: none; padding: 0; margin: 0; color: @text;
+        }
+        RecordText#trialFormula { color: @accentInk; font-weight: bold; }
+        RecordText#trialFixed { color: @muted; font-size: @captionSize; }
+        RecordText#seriesPoint { color: @accentInk; font-size: @captionSize; font-weight: bold; }
+        QListView#historyMatches {
+            background: @paper; border: 1px solid @quietBorder; border-radius: 9px; outline: none; padding: 5px;
+        }
+        QListView#historyMatches:focus { border-color: @accent; }
+        QPlainTextEdit#seriesInput { padding: 7px; }
+        QPushButton#showSeriesGenerator:checked { background: @accentSoft; border-color: @accentBorder; color: @accentInk; }
+        QTableWidget#trialResults {
+            alternate-background-color: @canvas; background: @paper; border: 1px solid @border;
+            border-radius: 6px; outline: none; color: @text;
+            selection-background-color: @accentSoft; selection-color: @accentInk;
+        }
+        QTableWidget#trialResults::item { padding: 0 6px; }
+        QTableWidget#trialResults QHeaderView::section, QTableWidget#trialResults QTableCornerButton::section {
+            background: @quietBg; color: @muted; border: none; padding: 5px; font-size: @captionSize;
+        }
     )");
     const bool pixels = font.pointSizeF() <= 0;
     const qreal size = pixels ? font.pixelSize() : font.pointSizeF();
@@ -238,8 +290,11 @@ QString CalculatorStyle::sheet(const QPalette &source, const QFont &font)
     css.replace(QStringLiteral("@formulaSize"), QString::number(qMax(11.0, size + 1)) + unit);
     css.replace(QStringLiteral("@resultSize"), QString::number(qMax(11.0, size + 1) + 4) + unit);
     // 替换长标记在先，避免 @accent 吞掉 @accentText 等标记。
-    css.replace(QStringLiteral("@accentPressed"), accent.darker(120).name());
-    css.replace(QStringLiteral("@accentHover"), accent.darker(110).name());
+    const auto primary = colors.color(QPalette::HighlightedText).lightness() > 180
+        && accent.lightness() > 100 ? accent.darker(120) : accent;
+    css.replace(QStringLiteral("@primary"), primary.name());
+    css.replace(QStringLiteral("@accentPressed"), primary.darker(120).name());
+    css.replace(QStringLiteral("@accentHover"), primary.darker(108).name());
     css.replace(QStringLiteral("@accentFocus"), (dark ? accent.lighter(135) : accent.darker(125)).name());
     css.replace(QStringLiteral("@accentBorder"), blend(base, accent, dark ? 38 : 28).name());
     css.replace(QStringLiteral("@accentSoft"), blend(base, accent, dark ? 18 : 10).name());
@@ -256,8 +311,10 @@ QString CalculatorStyle::sheet(const QPalette &source, const QFont &font)
     css.replace(QStringLiteral("@quietBorder"), blend(background, text, dark ? 14 : 11).name());
     css.replace(QStringLiteral("@quietBg"), blend(base, text, dark ? 7 : 6).name());
     css.replace(QStringLiteral("@window"), background.name());
+    const auto paper = dark ? blend(background, text, 3) : blend(base, Qt::white, 90);
+    css.replace(QStringLiteral("@paper"), paper.name());
     css.replace(QStringLiteral("@canvas"), canvas.name());
-    css.replace(QStringLiteral("@latest"), blend(canvas, accent, dark ? 15 : 9).name());
+    css.replace(QStringLiteral("@latest"), blend(paper, accent, dark ? 14 : 6).name());
     css.replace(QStringLiteral("@accentInk"), accentInk.name());
     css.replace(QStringLiteral("@base"), base.name());
     css.replace(QStringLiteral("@text"), text.name());

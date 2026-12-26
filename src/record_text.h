@@ -7,11 +7,12 @@ class RecordText : public QTextBrowser
 {
     Q_OBJECT
 public:
-    explicit RecordText(const QString &text, QWidget *parent = nullptr);
+    explicit RecordText(const QString &text, QWidget *parent = nullptr, int maximumLines = 0);
 
 protected:
     void resizeEvent(QResizeEvent *event) override;
 
 private:
     void updateHeight();
+    int m_maximumLines;
 };

@@ -12,6 +12,8 @@ public:
     QString name() const { return m_name; }
     QStringList parameters() const { return m_parameters; }
     QString parameterTemplate(const QString &previousInput = QString()) const;
+    // 定位唯一的待变参数。只替换值，保留原始行顺序、空白和其余参数。
+    QString parameterRange(const QString &input, const QString &name, int &position, int &length) const;
     // 仅校验参数及生成代入式；数学运算留给明确提交后的 ExpressionEngine。
     QString substitute(const QString &input, QString &expression,
                        int *errorPosition = nullptr, int *errorLength = nullptr) const;

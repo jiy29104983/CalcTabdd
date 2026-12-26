@@ -3,6 +3,7 @@
 #include "calculation_history.h"
 #include "calculation_export.h"
 #include "calculation_session.h"
+#include "series_dialog.h"
 #include <QWidget>
 #include <QPointer>
 #include <functional>
@@ -10,6 +11,7 @@
 class QAction;
 class QComboBox;
 class QBoxLayout;
+class QGridLayout;
 class QTimer;
 class FormulaCompletion;
 class QLabel;
@@ -63,6 +65,10 @@ private:
     void clearParameters();
     void updateParameterActionsUi();
     void copyAnswer();
+    void findRecord();
+    CalculatorTool currentTool() const;
+    void openTool();
+    void useExample();
     void resetDefinitionEditor(const QString &text);
     bool hasPendingDefinition() const;
     enum class Mode { Normal, Custom, Programmer };
@@ -85,6 +91,11 @@ private:
     QFrame *m_modeSwitcher = nullptr;
     QLabel *m_inputHints = nullptr;
     QLabel *m_submitShortcut = nullptr;
+    QGridLayout *m_footer = nullptr;
+    bool m_stackedStatus = false;
+    QPushButton *m_toolButton = nullptr;
+    SeriesDraft m_statisticsDraft;
+    SeriesDraft m_trialDraft;
     QWidget *m_programmerPanel = nullptr;
     QComboBox *m_bitWidth = nullptr;
     QComboBox *m_integerType = nullptr;
@@ -158,6 +169,7 @@ private:
     int m_recordEnd = 0;
     ElidedLabel *m_answerBadge = nullptr;
     QLabel *m_count = nullptr;
+    QPushButton *m_findButton = nullptr;
     QToolButton *m_headerMore = nullptr;
     QPushButton *m_helpButton = nullptr;
     QAction *m_compactClear = nullptr;
@@ -166,6 +178,9 @@ private:
     QString m_textExportPath;
     QString m_markdownExportPath;
     QLabel *m_empty = nullptr;
+    QWidget *m_welcome = nullptr;
+    ToolIllustration *m_illustration = nullptr;
+    QPushButton *m_exampleButton = nullptr;
     QLabel *m_status = nullptr;
     QTimer *m_statusTimer = nullptr;
     CalculationHistory m_history;

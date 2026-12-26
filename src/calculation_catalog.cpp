@@ -41,6 +41,18 @@ const QVector<Entry> &entries(bool programmer)
         "再确认停止保存。原文件保留上次成功保存的内容。"
         "保存失败时即使收起提示，“未保存”仍会显示。请在关闭前重试或另存新文件。"
         "从标签右键菜单关闭时，若仍有更改未保存，会先请你确认。");
+    static const Entry examples = {
+        Kind::Syntax, QStringLiteral("examples"), QStringLiteral("填入示例与语法着色"), QStringLiteral("输入操作"),
+        QStringLiteral("从空白页试算"),
+        QStringLiteral("还没有记录且输入框为空时，点击“填入示例”可试用当前模式的算式或首次公式定义。示例可编辑、可撤销，不会自动提交。公式用颜色区分函数、常量、参数名与运算符。着色只帮助阅读，提交时才校验输入。"),
+        QStringLiteral("普通计算中填入 (128 + 256) / 3，按 Ctrl+Enter 得到 128。"),
+        QStringLiteral("示例 入门 颜色 语法 高亮 撤销")};
+    static const Entry historyFinder = {
+        Kind::Syntax, QStringLiteral("find"), QStringLiteral("查找记录 · Ctrl+K"), QStringLiteral("输入操作"),
+        QStringLiteral("跨页定位、复制或召回"),
+        QStringLiteral("有记录时点击顶部“查找”。输入部分算式、原定义、参数、结果、错误文字或 #编号，可按模式或仅失败筛选。程序员结果还可搜十六进制，二进制和八进制从 0b、0o 前缀开始输入。上下键选择，Enter 或双击召回原公式，Ctrl+Enter 插入成功记录的数值。复制、插入与召回遵循记录菜单的规则，不重新计算。Esc 关闭。查找范围只限当前窗口的计算记录，不读取普通文档。"),
+        QStringLiteral("#12 定位第 12 条记录，输入 sqrt 查找包含该函数的公式。"),
+        QStringLiteral("查找 搜索 记录 历史 筛选 召回 Ctrl+K")};
     static const QVector<Entry> integers = {
         {Kind::Constant, QStringLiteral("ans"), QStringLiteral("ans"), QStringLiteral("整数上次结果"), QStringLiteral("上次结果"),
             QStringLiteral("保留程序员模式上次成功的整数值与回绕来源，初始为 0；与普通／自定义共享的数学 ans 独立。失败不更新，清空重置。更改位宽或符号不立即改变 ans，实际引用时才保持原数值转换；新范围无法表示时会报错并保留原值，不截断或重新解释位模式。不引用 ans 的表达式可按新设置计算，成功后替换整数 ans。"),
@@ -70,6 +82,12 @@ const QVector<Entry> &entries(bool programmer)
         {Kind::Syntax, QStringLiteral("numbers"), QStringLiteral("十进制、0x、0b、0o"), QStringLiteral("整数输入"), QStringLiteral("位宽与数字写法"),
             QStringLiteral("8／16／32／64 位，默认 32 位无符号。有符号使用补码。裸数字为十进制，必须在当前数值范围内；0x／0b／0o 按原始位模式解释。前缀和十六进制数字不区分大小写，数字间可加下划线，不能连续使用或紧邻前缀。最小有符号数可直接取负或在幅值外加括号。无符号的 -1 是对合法数字 1 取负，得到全 1 位模式并提示回绕。拒绝小数、科学计数法、科学函数、千分位和赋值。"),
             QStringLiteral("8 位有符号：0xFF → -1，-128 与 -(128) 合法；128 报错。010 → 10；0b1111_0000 → -16"), QStringLiteral("进制 二进制 八进制 十六进制 符号 下划线")},
+        examples,
+        historyFinder,
+        {Kind::Syntax, QStringLiteral("bits"), QStringLiteral("位编辑器 · Alt+4"), QStringLiteral("输入操作"), QStringLiteral("点选位模式，插入 HEX"),
+            QStringLiteral("按当前位宽和符号读取整数 ans，超出范围时提示并保留当前位模式。打开时将程序员输入区选中的文字或整个算式放在载入框，按 Enter 或点“载入”才求值。位号 0 是最低位，点选各位，或用方向键选择、空格切换。每四位下方显示对应的十六进制数字。支持全 0、全 1、取反和单步移位。有符号右移补符号位，逻辑右移补零。可分别复制 DEC、HEX、OCT、BIN，后三项带前缀且不分组。“插入 HEX”替换选区或插入光标处，可用 Ctrl+Z 撤销。新输入不携带回绕来源。关窗丢弃临时位模式，不影响历史和 ans。"),
+            QStringLiteral("8 位有符号，全 0 后点选第 7 位和第 0 位，得到 0x81 和 -127。插入后按 Ctrl+Enter 确认计算。"),
+            QStringLiteral("位编辑器 工具 掩码 二进制 位图 位模式 十六进制 Alt+4")},
         {Kind::Syntax, QStringLiteral("controls"), QStringLiteral("提交、切换与历史"), QStringLiteral("输入操作"), QStringLiteral("确认后计算"),
             QStringLiteral("Ctrl+Enter 或点击“计算”提交；Enter 不提交也不换行。Alt+1／Alt+2／Alt+3 快速切换模式，F1 打开帮助，点击顶部 ans 或按 Ctrl+Shift+C 复制当前数值，悬停 ans 可查看 HEX 与原配置。空白输入框显示示例。输入 @ 可补全，Alt+↑↓ 召回历史。长公式按行自动增高（最多 5 行）并高亮配对括号（未配对括号也会标注）。设置行保留位宽、类型及 ^ 异或。三种模式分别保留草稿、光标与选区，程序员草稿还保留位宽与符号。设置只影响下次计算，已有记录保留原配置。清空重置数学与整数两类 ans，保留三份原草稿及设置；历史浏览中先返回原草稿，再丢弃临时编辑。每个窗口独立。"),
             QStringLiteral("先用 16 位无符号计算 (0x12 & 0x0F)<<4 → 32，再改为 8 位，旧记录仍显示 0x0020"), QStringLiteral("切换 模式 历史 草稿 键盘 Enter Tab Alt+1 Alt+2 Alt+3 F1 Ctrl+Shift+C 括号 清空")},
@@ -134,11 +152,24 @@ const QVector<Entry> &entries(bool programmer)
         {Kind::Function, QStringLiteral("max"), QStringLiteral("max(x, y, ...)"), QStringLiteral("比较与统计"), QStringLiteral("最大值"), QStringLiteral("接受 2 至 256 个参数，用英文逗号分隔；返回最大值，相等时保留最先出现的值，并保留全部参数的计算来源。"), QStringLiteral("max(-2,-3,4) → 4"), QStringLiteral("最大 较大 比较 maximum")},
         {Kind::Function, QStringLiteral("sum"), QStringLiteral("sum(x, ...)"), QStringLiteral("比较与统计"), QStringLiteral("求和"), QStringLiteral("接受 1 至 256 个参数，从左向右逐项相加。每个中间结果都须满足精度和范围限制，后面的抵消不能挽回先前的超限。"), QStringLiteral("sum(0.1,0.2,0.3) → 0.6"), QStringLiteral("求和 合计 总和 sum")},
         {Kind::Function, QStringLiteral("avg"), QStringLiteral("avg(x, ...)"), QStringLiteral("比较与统计"), QStringLiteral("平均值"), QStringLiteral("接受 1 至 256 个参数，先从左向右求和，再除以参数数量。中间和须满足精度和范围限制，十进制除法可能产生舍入来源。"), QStringLiteral("avg(1,2,3) → 2"), QStringLiteral("平均值 平均 均值 average mean")},
+        {Kind::Function, QStringLiteral("median"), QStringLiteral("median(x, ...)"), QStringLiteral("比较与统计"), QStringLiteral("中位数"),
+            QStringLiteral("接受 1 至 256 个参数，按数值从小到大排列。奇数个取中间值，偶数个取中间两项的平均值，先加后除。中间和仍受精度和范围限制。混有近似数时统一转为近似值再排序，保留所有参数的计算来源。"),
+            QStringLiteral("median(1,100,2,3) → 2.5"), QStringLiteral("中位数 中值 排序 统计 median")},
         {Kind::Constant, QStringLiteral("pi"), QStringLiteral("pi"), QStringLiteral("常量与上次结果"), QStringLiteral("圆周率"), QStringLiteral("圆周率的近似值，显示为 3.1415926535897931。参与计算时会保留近似计算标记。"), QStringLiteral("sin(pi/2) → 1"), QStringLiteral("圆周率 派")},
         {Kind::Constant, QStringLiteral("e"), QStringLiteral("e"), QStringLiteral("常量与上次结果"), QStringLiteral("自然常数"), QStringLiteral("自然常数的近似值，显示为 2.7182818284590451。与科学计数法中的 e 含义不同。"), QStringLiteral("ln(e) → 1"), QStringLiteral("自然常数 欧拉")},
         {Kind::Constant, QStringLiteral("ans"), QStringLiteral("ans"), QStringLiteral("常量与上次结果"), QStringLiteral("上一次成功结果"), QStringLiteral("普通／自定义共享数学 ans，与程序员的整数 ans 独立。初始为 0，保留上一次成功结果及其计算来源；失败计算不更新。清空会话或打开新的空白会话后重置为 0；恢复本地会话时保留已保存值。"), QStringLiteral("先计算 6*7，再计算 ans+1 → 43"), QStringLiteral("上次 上一次 结果 答案 answer")},
         {Kind::Syntax, QStringLiteral("numbers"), QStringLiteral("小数与科学计数法"), QStringLiteral("输入语法"), QStringLiteral("数字写法"), QStringLiteral("小数点固定为 .，支持 .5、1. 和 e/E 指数，不接受千分位或全角数字；误输全角括号 （） 或全角逗号 ， 时会提示改用英文标点。"), QStringLiteral("1e3+2.5E-2 → 1000.025"), QStringLiteral("数字 小数 科学计数法 全角 区域设置")},
         {Kind::Syntax, QStringLiteral("input"), QStringLiteral("大小写、嵌套与输入限制"), QStringLiteral("输入语法"), QStringLiteral("公式规则"), QStringLiteral("函数和常量不区分大小写，可嵌套，运算符两侧可留空白。普通／程序员模式 Enter 不提交也不换行，Ctrl+Enter 或“计算”提交；自定义参数区 Enter 换行，定义栏 Enter 应用。输入框会自动高亮光标旁的配对括号（未配对括号也会提示），长公式自动换行并弹性增高（普通／程序员最多 5 行，定义栏最多 3 行）。公式长度上限为 4096，普通英文字母、数字和运算符各计 1；嵌套过深时请拆分计算。普通模式不支持变量赋值；自定义公式通过底部模式切换定义参数。不支持复数或符号求解。"), QStringLiteral("MAX(sqrt(9),pow(2,3)) → 8"), QStringLiteral("大小写 嵌套 长度 括号 换行 语法 错误 变量")},
+        examples,
+        historyFinder,
+        {Kind::Syntax, QStringLiteral("statistics"), QStringLiteral("数据分析 · Alt+4"), QStringLiteral("输入操作"), QStringLiteral("查看走势，插入统计公式"),
+            QStringLiteral("普通计算模式下点击“数据分析”。输入 1 至 256 个十进制数字，可带符号、小数点或科学计数法指数，用空白、英文或中文逗号分隔，不能带千位分隔符。也可生成等差数列，或用“历史结果”按时间顺序填入最近 256 个成功的普通／自定义结果，按显示文本作为新数字，不保留原来源。按 Ctrl+Enter 或点“开始分析”后查看合计、平均值、中位数、最小值、最大值、极差。超限的指标单独报错。点选或拖动曲线查看各项，左右键逐项移动。选中统计量可复制数值、复制全部统计表或插入公式，超过 4096 个字符的算式不能插入。"),
+            QStringLiteral("输入 1,100,2,3，选中位数，插入 median(1,100,2,3)，提交得到 2.5。"),
+            QStringLiteral("统计 数据分析 走势 工具 等差数列 复制表格 Alt+4")},
+        {Kind::Syntax, QStringLiteral("trial"), QStringLiteral("批量代入 · Alt+4"), QStringLiteral("输入操作"), QStringLiteral("一次比较一个参数的多组取值"),
+            QStringLiteral("先应用有参数的自定义公式。参数区保留每行一个参数，填好固定值，变化参数保留名称和等号。打开“批量代入”选择变化参数，每行填一个数字，最多 256 个。按 Ctrl+Enter 或点“批量计算”后，每组独立使用相同的数学 ans。出错的组留在原位，曲线在该处断开。选中成功行可复制结果或把参数值带回原行，复制表格包含失败行。两种工具的列表和批量代入参数区各限 16384 个字符。列表只在当前页面临时保留，清空会话或关闭页面会清除。工具不会写入历史、更新 ans 或保存试算表，回填可撤销，仍须在页面中确认计算。"),
+            QStringLiteral("S=w*h，先填 h=8，保留 w=。在“批量代入”选 w，分三行填 2、3、4，得到 16、24、32。"),
+            QStringLiteral("批量代入 试算 比较 工具 参数 复制表格 Alt+4")},
         {Kind::Syntax, QStringLiteral("custom"), QStringLiteral("自定义公式与参数"), QStringLiteral("输入操作"), QStringLiteral("定义一次，填写不同参数后确认计算"), QStringLiteral("从底部切换至自定义公式，在参数区上方的公式定义栏直接输入 A=x+y，按 Enter（或点击“应用公式”）应用并生成 x=、y=；长定义自动换行显示，后续修改也在该栏按 Enter 确认。公式定义支持 @ 补全，候选打开时 Enter 先选中候选，再按 Enter 应用定义。有未应用修改或首次定义时显示“还原／取消”按钮，也可按 Esc 还原已确认定义；首次定义时取消则返回此前模式。首次定义期间“插入结果数值”暂不可用，应用或取消定义后恢复，此前模式草稿保持不变。参数区右上角提供“清空数值”按钮，清空已填数值并保留参数行（可用 Ctrl+Z 撤销）。每行填写一个参数。名称只用英文字母、数字、下划线，不能以数字开头，区分大小写。pi、e、ans 和原有 14 个函数名保留；新增函数名如 sum、log2 在不带括号时仍可用作参数或公式名，以兼容已有公式。调用函数须加括号。参数只填有符号数字、小数或科学计数法；公式支持全部函数、pi、e 和 ans。按 Ctrl+Enter 或点击“计算”后追加记录，成功后保留参数；编辑和普通 Enter 换行不会触发计算。定义修改后显示“未应用”，Enter 应用或 Esc 还原后隐藏；未确认或无效的公式修改会阻止计算；缺少或非法参数不生成记录，数学错误保留错误记录。普通／自定义两种模式共享数学 ans，程序员另用整数 ans；各模式分别保留草稿；修改定义时保留同名参数值，新增参数留空。复用历史会恢复当时的定义和参数。重复应用相同定义会保留原草稿，修改历史定义并应用时需确认替换。成功提交、越过最新记录或手动切换模式后结束浏览并返回草稿。未确认的定义只在当前窗口保留，本地保存仍使用已确认定义；数值参数区不启用 @ 补全。"), QStringLiteral("A=x+y，分两行填 x=1 和 y=2；Ctrl+Enter 后显示 A=1+2，下一行 = 3"), QStringLiteral("自定义 参数 公式 模式 定义 还原 清空 保存 历史 变量")},
         {Kind::Syntax, QStringLiteral("diagnostics"), QStringLiteral("错误定位与修正"), QStringLiteral("输入操作"), QStringLiteral("标记问题字符或参数"), QStringLiteral("普通／程序员模式计算失败时保留公式和对应 ans，用底色与波浪线标记问题位置，光标移到问题处，并显示行列。末尾缺少内容或误输全角括号／逗号时也会明确指出位置。标记不等于选中文字，继续输入不会替换整段。编辑、输入法组词或清空会话后移除标记，重新提交可再次定位；回填未修改的失败公式会恢复标记；程序员位宽或符号已修改时不沿用旧标记。自定义模式遇到参数格式错误、未知／重复参数或非法数值时，会将光标移至问题参数并高亮该行。缺少整行参数时会提示要补写的内容，光标移至末尾。代入公式后的数学错误仍只通过状态提示说明，不在参数输入框中标记代入公式的位置。"), QStringLiteral("普通模式输入 ln(0)，标记参数 0；自定义 A=1/x、x=0，提示除数不能为 0，保留参数以便修正。"), QStringLiteral("错误 定位 高亮 范围 行列 参数 全角 修正 下划线")},
         {Kind::Syntax, QStringLiteral("completion"), QStringLiteral("@ 快捷补全"), QStringLiteral("输入语法"), QStringLiteral("查找函数与常量"), QStringLiteral("普通公式输入和自定义公式定义栏支持 @，可用英文名称或中文关键词筛选；输入至少 2 个字母时也支持名称包含匹配（如 @sin 可找到 sin 与 asin），精确和前缀匹配优先。↑↓ 选择，Enter/Tab 插入，Esc 关闭。删除后重新输入相同查询也可打开候选。在定义栏补全后按 Enter 应用公式，再填写参数；普通公式或参数填写完成后，按 Ctrl+Enter 或点击“计算”。中文输入法组词时优先处理输入法候选。"), QStringLiteral("2+@平方根 → 2+sqrt()，光标位于括号内"), QStringLiteral("补全 快捷 包含 输入法 帮助")},

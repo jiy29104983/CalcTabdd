@@ -11,8 +11,10 @@ Copy-Item packaging/README.zh-CN.md "$stage/README.md"
 Copy-Item LICENSE "$stage/LICENSE"
 Copy-Item packaging/TESTING.zh-CN.md "$stage/TESTING.md"
 $releaseNotes = "docs/releases/v$version.md"
-if (-not (Test-Path -LiteralPath $releaseNotes)) { $releaseNotes = "docs/releases/v$version-preview.md" }
-if (-not (Test-Path -LiteralPath $releaseNotes)) { throw "Release notes missing for $version" }
+if (-not (Test-Path -LiteralPath $releaseNotes) -and $env:GITHUB_REF -notlike 'refs/tags/*') {
+    $releaseNotes = "packaging/changes-$version.md"
+}
+if (-not (Test-Path -LiteralPath $releaseNotes)) { throw "Change notes missing for $version" }
 Copy-Item $releaseNotes "$stage/CHANGELOG.md"
 $tests = @{}
 foreach ($suite in @('engine_tests', 'page_tests', 'plugin_tests')) {

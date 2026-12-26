@@ -87,6 +87,26 @@ QString CustomFormula::parameterTemplate(const QString &previousInput) const
     return lines.join(QLatin1Char('\n'));
 }
 
+QString CustomFormula::parameterRange(const QString &input, const QString &name, int &position, int &length) const
+{
+    QString error;
+    int errorPos = -1, errorLen = 0;
+    const auto items = assignments(input, error, errorPos, errorLen);
+    if (!error.isEmpty()) return error;
+    if (!m_parameters.contains(name)) return QStringLiteral("未知参数：%1").arg(name);
+    const Assignment *found = nullptr;
+    for (const auto &item : items)
+    {
+        if (item.name != name) continue;
+        if (found) return QStringLiteral("参数重复：%1").arg(name);
+        found = &item;
+    }
+    if (!found) return QStringLiteral("请在参数区保留 %1= 这一行").arg(name);
+    position = found->valuePosition;
+    length = found->valueLength;
+    return {};
+}
+
 QString CustomFormula::substitute(const QString &input, QString &expression,
                                   int *errorPosition, int *errorLength) const
 {

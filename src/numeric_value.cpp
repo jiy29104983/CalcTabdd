@@ -1,6 +1,7 @@
 #include "numeric_value.h"
 
 #include <QLocale>
+#include <algorithm>
 #include <cerrno>
 #include <cfenv>
 #include <cmath>
@@ -280,14 +281,14 @@ int NumericValue::minimumArgumentCount(const QString &name)
     for (const auto *function : {"min", "max", "pow", "atan2", "hypot"})
         if (name == QLatin1String(function)) return 2;
     for (const auto *function : {"sqrt", "abs", "sin", "cos", "tan", "ln", "log", "exp", "floor", "ceil", "round",
-                                 "trunc", "asin", "acos", "atan", "cbrt", "rad", "deg", "log2", "sum", "avg"})
+                                 "trunc", "asin", "acos", "atan", "cbrt", "rad", "deg", "log2", "sum", "avg", "median"})
         if (name == QLatin1String(function)) return 1;
     return 0;
 }
 
 int NumericValue::maximumArgumentCount(const QString &name)
 {
-    if (name == QStringLiteral("sum") || name == QStringLiteral("avg")
+    if (name == QStringLiteral("sum") || name == QStringLiteral("avg") || name == QStringLiteral("median")
         || name == QStringLiteral("min") || name == QStringLiteral("max")) return 256;
     if (name == QStringLiteral("round") || name == QStringLiteral("log")) return 2;
     return minimumArgumentCount(name);
@@ -312,6 +313,34 @@ NumericStatus NumericValue::function(const QString &name, const QVector<NumericV
     unsigned sources = 0;
     bool binary = false;
     for (const auto &argument : arguments) { sources |= argument.m_sources; binary |= argument.m_isBinary; }
+
+    if (name == QStringLiteral("median"))
+    {
+        // 与 min/max 一致，混算先统一数域并合并所有参数的来源。稳定排序保留等值项的先后和零符号。
+        QVector<NumericValue> ordered = arguments;
+        if (binary)
+        {
+            for (int i = 0; i < count; ++i)
+            {
+                double value = 0;
+                const auto status = convert(arguments.at(i), i, value, sources);
+                if (!status.ok()) return status;
+                fromBinary(value, ordered[i]); // convert 已保证有限，来源在末尾统一补回。
+            }
+        }
+        std::stable_sort(ordered.begin(), ordered.end(), [binary](const NumericValue &a, const NumericValue &b) {
+            return binary ? a.m_binary < b.m_binary : DecimalValue::compare(a.m_decimal, b.m_decimal) < 0;
+        });
+        NumericValue result = ordered.at(count / 2);
+        if (count % 2 == 0)
+        {
+            const auto status = function(QStringLiteral("avg"), {ordered.at(count / 2 - 1), result}, result);
+            if (!status.ok()) return {status.error, -1};
+        }
+        result.m_sources |= sources;
+        output = result;
+        return {};
+    }
 
     // 聚合按输入顺序逐步求值，每一步仍遵守原有精度和数值范围限制。
     if (name == QStringLiteral("sum") || name == QStringLiteral("avg"))

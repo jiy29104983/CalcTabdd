@@ -2,6 +2,12 @@
 #include "numeric_test_helpers.h"
 #include "calculator_page.h"
 #include "calculator_help.h"
+#include "series_chart.h"
+#include <QSpinBox>
+#include <QTableWidget>
+#include <QListView>
+#include <QTextBlock>
+#include <QTextLayout>
 #include "calculation_catalog.h"
 #include <QAbstractItemView>
 #include <QCompleter>
@@ -129,6 +135,761 @@ class PageTests : public QObject
         return ids;
     }
 private slots:
+    void sampleSessionRoundTripAcrossTools()
+    {
+        // 公开示例也要走真实恢复、选择、工具回填和重新保存路径。永远只打开临时副本。
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QString path = dir.filePath(QStringLiteral("three-tools.calctabdd"));
+        QVERIFY(QFile::copy(QFINDTESTDATA("data/three-tools.calctabdd"), path));
+        CalculatorPage page;
+        prepare(page, QString());
+        QVERIFY(selectSession(page, path, true));
+        QCOMPARE(page.history().count(), 13);
+        QCOMPARE(page.input()->textCursor().selectedText(), QStringLiteral("0"));
+        auto *open = page.findChild<QPushButton *>(QStringLiteral("openCalculatorTool"));
+        open->click();
+        auto *analysis = page.findChild<QDialog *>(QStringLiteral("statisticsDialog"));
+        QVERIFY(analysis);
+        analysis->findChild<QPushButton *>(QStringLiteral("fillSeriesHistory"))->click();
+        analysis->findChild<QPushButton *>(QStringLiteral("runSeries"))->click();
+        analysis->findChild<QAbstractButton *>(QStringLiteral("statistic2"))->click();
+        analysis->findChild<QPushButton *>(QStringLiteral("insertToolResult"))->click();
+        QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+        QCOMPARE(page.input()->toPlainText(),
+                 QStringLiteral("round(median(18.5,24,21,32.5,29,27,35,42,38,43.5,39,48.5), 2)"));
+        page.submit();
+        QCOMPARE(page.history().answer().text(), QStringLiteral("33.75"));
+
+        QTest::keyClick(page.input(), Qt::Key_2, Qt::AltModifier);
+        open->click();
+        auto *trial = page.findChild<QDialog *>(QStringLiteral("trialDialog"));
+        QVERIFY(trial);
+        QCOMPARE(trial->findChild<QComboBox *>(QStringLiteral("trialVariable"))->currentText(), QStringLiteral("rate"));
+        trial->findChild<QPushButton *>(QStringLiteral("showSeriesGenerator"))->click();
+        trial->findChild<QLineEdit *>(QStringLiteral("seriesStep"))->setText(QStringLiteral("5"));
+        trial->findChild<QSpinBox *>(QStringLiteral("seriesCount"))->setValue(7);
+        trial->findChild<QPushButton *>(QStringLiteral("generateSeries"))->click();
+        trial->findChild<QPushButton *>(QStringLiteral("runSeries"))->click();
+        auto *table = trial->findChild<QTableWidget *>(QStringLiteral("trialResults"));
+        QTRY_COMPARE(table->rowCount(), 7);
+        table->setCurrentCell(3, 0);
+        QCOMPARE(table->item(3, 1)->text(), QStringLiteral("1222.47"));
+        trial->findChild<QPushButton *>(QStringLiteral("insertToolResult"))->click();
+        QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+        QCOMPARE(page.input()->toPlainText(), QStringLiteral("rate=15\nqty=18\nprice=79.9"));
+        page.submit();
+        QCOMPARE(page.history().answer().text(), QStringLiteral("1222.47"));
+
+        QTest::keyClick(page.input(), Qt::Key_3, Qt::AltModifier);
+        QCOMPARE(page.input()->textCursor().selectedText(), QStringLiteral("0x5A12C320"));
+        open->click();
+        auto *bits = page.findChild<QDialog *>(QStringLiteral("bitEditorDialog"));
+        QVERIFY(bits);
+        bits->findChild<QAbstractButton *>(QStringLiteral("bit31"))->click();
+        bits->findChild<QPushButton *>(QStringLiteral("insertToolResult"))->click();
+        QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+        QCOMPARE(page.input()->toPlainText(), QStringLiteral("0xDA12C320"));
+        page.submit();
+        page.findChild<QAction *>(QStringLiteral("saveSessionNow"))->trigger();
+        const auto saved = readSession(path);
+        QCOMPARE(saved.history.count(), 16);
+        QCOMPARE(saved.history.answer().text(), QStringLiteral("1222.47"));
+        QCOMPARE(saved.history.programmerAnswer().text(), QStringLiteral("-636304608"));
+        QCOMPARE(saved.history.records().at(6).parameterInput, QStringLiteral("ms=35000"));
+        QTest::keyClick(page.input(), Qt::Key_K, Qt::ControlModifier);
+        auto *finder = page.findChild<QDialog *>(QStringLiteral("historyFinder"));
+        QVERIFY(finder);
+        finder->findChild<QLineEdit *>(QStringLiteral("historyQuery"))->setText(QStringLiteral("#7"));
+        const auto preview = finder->findChild<RecordText *>(QStringLiteral("historyPreview"))->toPlainText();
+        QVERIFY(preview.contains(QStringLiteral("ms=35000")) && preview.endsWith(QStringLiteral("= 35")));
+        finder->reject();
+    }
+    void seriesEdgeCasesDoNotLoseData()
+    {
+        CalculatorPage page;
+        prepare(page, QStringLiteral("17+"));
+        auto *open = page.findChild<QPushButton *>(QStringLiteral("openCalculatorTool"));
+        open->click();
+        auto *d = page.findChild<QDialog *>(QStringLiteral("statisticsDialog"));
+        QVERIFY(d);
+        auto *edit = d->findChild<QPlainTextEdit *>(QStringLiteral("seriesInput"));
+        auto *run = d->findChild<QPushButton *>(QStringLiteral("runSeries"));
+        auto *insert = d->findChild<QPushButton *>(QStringLiteral("insertToolResult"));
+        auto *copy = d->findChild<QPushButton *>(QStringLiteral("copySeriesValue"));
+        auto *chart = d->findChild<SeriesChart *>();
+        QVERIFY(!d->findChild<QPushButton *>(QStringLiteral("fillSeriesHistory"))->isEnabled());
+        for (const auto &text : QStringList{"1e999 -1e999 1e-999", "1e-999 1.1e-999", "9", "1 1", "-0 0",
+                "11111111111111111111111111111111111111111111111110 11111111111111111111111111111111111111111111111111"})
+        {
+            edit->setPlainText(text);
+            run->click();
+            QTRY_VERIFY(chart->isVisible());
+            QTest::keyClick(chart, Qt::Key_End);
+            QCOMPARE(chart->index(), text.count(QLatin1Char(' ')));
+            QTest::keyClick(chart, Qt::Key_Home);
+            QCOMPARE(chart->index(), 0);
+            QVERIFY(!chart->grab().isNull());
+        }
+        edit->setPlainText(QStringLiteral("123456789012345678901234567890 ").repeated(200));
+        run->click();
+        QVERIFY(copy->isEnabled() && !insert->isEnabled());
+        QVERIFY(d->findChild<RecordText *>(QStringLiteral("seriesDetail"))->toPlainText().contains(QStringLiteral("4096")));
+        copy->click();
+        QCOMPARE(QApplication::clipboard()->text(), QStringLiteral("2.4691357802469135780246913578e+31"));
+        edit->setPlainText(QString(16385, '1'));
+        run->click();
+        QVERIFY(!insert->isEnabled() && !copy->isEnabled());
+        QVERIFY(d->findChild<QLabel *>(QStringLiteral("toolFeedback"))->text().contains(QStringLiteral("16384")));
+        d->reject();
+        QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+        const auto draft = QString(4094, '1');
+        setDraft(page, draft, draft.size(), draft.size());
+        open->click();
+        d = page.findChild<QDialog *>(QStringLiteral("statisticsDialog"));
+        edit = d->findChild<QPlainTextEdit *>(QStringLiteral("seriesInput"));
+        QVERIFY(edit->document()->isEmpty());
+        edit->setPlainText(QStringLiteral("1 2 3"));
+        d->findChild<QPushButton *>(QStringLiteral("runSeries"))->click();
+        d->findChild<QPushButton *>(QStringLiteral("insertToolResult"))->click();
+        QCOMPARE(page.input()->toPlainText(), draft);
+        QCOMPARE(page.history().count(), 0);
+        QVERIFY(page.findChild<QLabel *>(QStringLiteral("calculationStatus"))->text().contains(QStringLiteral("4096")));
+    }
+    void toolDraftAndSavedSessionAreSeparate()
+    {
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        const auto file = directory.filePath(QStringLiteral("series.calctabdd"));
+        CalculatorPage page;
+        prepare(page, QStringLiteral("100"));
+        page.submit();
+        QVERIFY(selectSession(page, file, false));
+        auto *open = page.findChild<QPushButton *>(QStringLiteral("openCalculatorTool"));
+        open->click();
+        auto *d = page.findChild<QDialog *>(QStringLiteral("statisticsDialog"));
+        QVERIFY(d);
+        const auto sample = QStringLiteral("17.25\n18.5\n19.75");
+        auto *edit = d->findChild<QPlainTextEdit *>(QStringLiteral("seriesInput"));
+        edit->setPlainText(sample);
+        d->findChild<QPushButton *>(QStringLiteral("runSeries"))->click();
+        d->reject();
+        QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+        page.findChild<QAction *>(QStringLiteral("saveSessionNow"))->trigger();
+        const auto saved = readSession(file);
+        QCOMPARE(saved.history.count(), 1);
+        QCOMPARE(saved.history.answer(), decimalNumber("100"));
+        QVERIFY(saved.input.text.isEmpty());
+        QFile bytes(file);
+        QVERIFY(bytes.open(QIODevice::ReadOnly));
+        QVERIFY(!bytes.readAll().contains("17.25"));
+        bytes.close();
+        page.findChild<QPushButton *>(QStringLiteral("clearSessionButton"))->click();
+        auto *confirm = page.findChild<QDialog *>(QStringLiteral("clearSessionConfirmation"));
+        confirm->findChild<QDialogButtonBox *>()->button(QDialogButtonBox::Ok)->click();
+        QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+        open->click();
+        d = page.findChild<QDialog *>(QStringLiteral("statisticsDialog"));
+        QVERIFY(d->findChild<QPlainTextEdit *>(QStringLiteral("seriesInput"))->document()->isEmpty());
+        d->reject();
+        QCOMPARE(readSession(file).history.count(), 0);
+    }
+    void toolsRespectCompositionAndUnconfirmedDefinitions()
+    {
+        CalculatorPage page;
+        prepare(page, QStringLiteral("yes"));
+        auto *open = page.findChild<QPushButton *>(QStringLiteral("openCalculatorTool"));
+        QInputMethodEvent composing(QStringLiteral("拼"), {});
+        QInputMethodEvent ended;
+        QApplication::sendEvent(page.input(), &composing);
+        QVERIFY(!open->isEnabled());
+        for (int key : {Qt::Key_1, Qt::Key_2, Qt::Key_3, Qt::Key_4})
+            QTest::keyClick(page.input(), key, Qt::AltModifier);
+        QTest::keyClick(page.input(), Qt::Key_K, Qt::ControlModifier);
+        QCOMPARE(page.input()->toPlainText(), QStringLiteral("yes"));
+        QVERIFY(!page.findChild<QDialog *>());
+        QApplication::sendEvent(page.input(), &ended);
+        QTest::keyClick(page.input(), Qt::Key_4, Qt::AltModifier);
+        auto *d = page.findChild<QDialog *>(QStringLiteral("statisticsDialog"));
+        QVERIFY(d);
+        auto *edit = d->findChild<QPlainTextEdit *>(QStringLiteral("seriesInput"));
+        edit->setPlainText(QStringLiteral("1 2"));
+        auto *run = d->findChild<QPushButton *>(QStringLiteral("runSeries"));
+        run->click();
+        QApplication::sendEvent(edit, &composing);
+        QVERIFY(!run->isEnabled());
+        QVERIFY(!d->findChild<QPushButton *>(QStringLiteral("insertToolResult"))->isEnabled());
+        QApplication::sendEvent(edit, &ended);
+        QVERIFY(run->isEnabled());
+        d->reject();
+        QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+        page.findChild<QAction *>(QStringLiteral("customCalculationMode"))->trigger();
+        auto *def = page.findChild<QPlainTextEdit *>(QStringLiteral("currentCustomDefinition"));
+        def->setPlainText(QStringLiteral("A=x*y"));
+        open->click();
+        QVERIFY(!page.findChild<QDialog *>());
+        QCOMPARE(page.input()->toPlainText(), QStringLiteral("yes"));
+        QCOMPARE(def->toPlainText(), QStringLiteral("A=x*y"));
+        QVERIFY(defineFormula(page, QStringLiteral("A=42")));
+        open->click();
+        QVERIFY(!page.findChild<QDialog *>());
+        QVERIFY(page.findChild<QLabel *>(QStringLiteral("calculationStatus"))->text().contains(QStringLiteral("至少一个参数")));
+        QVERIFY(defineFormula(page, QStringLiteral("A=x+2")));
+        def->setPlainText(QStringLiteral("A=x+3"));
+        open->click();
+        QVERIFY(!page.findChild<QDialog *>());
+        QCOMPARE(def->toPlainText(), QStringLiteral("A=x+3"));
+        QCOMPARE(page.history().count(), 0);
+    }
+    void themeAndSyntaxPreserveDraft()
+    {
+        CalculatorPage page;
+        prepare(page, QStringLiteral("sin(1e-5)+ans"));
+        auto *edit = page.input();
+        edit->insertPlainText(QStringLiteral("+1"));
+        const auto before = edit->toPlainText();
+        const int position = edit->textCursor().position();
+        const auto colorAt = [](QTextDocument *document, int index) {
+            for (const auto &range : document->firstBlock().layout()->formats())
+                if (index >= range.start && index < range.start + range.length) return range.format.foreground().color();
+            return QColor();
+        };
+        const auto light = colorAt(edit->document(), 0);
+        QVERIFY(light.isValid());
+        QVERIFY(!colorAt(edit->document(), 5).isValid());
+        QVERIFY(!colorAt(edit->document(), 6).isValid());
+        QVERIFY(colorAt(edit->document(), 10).isValid());
+        QSignalSpy changed(edit, &QPlainTextEdit::textChanged);
+        auto colors = page.palette();
+        colors.setColor(QPalette::Window, QColor("#202329"));
+        colors.setColor(QPalette::Base, QColor("#202329"));
+        colors.setColor(QPalette::Text, QColor("#e4e8ef"));
+        colors.setColor(QPalette::WindowText, QColor("#e4e8ef"));
+        page.setPalette(colors);
+        QCoreApplication::processEvents();
+        QVERIFY(colorAt(edit->document(), 0).lightness() > light.lightness());
+        QCOMPARE(changed.count(), 0);
+        QCOMPARE(edit->toPlainText(), before);
+        QCOMPARE(edit->textCursor().position(), position);
+        edit->undo();
+        QCOMPARE(edit->toPlainText(), QStringLiteral("sin(1e-5)+ans"));
+        edit->redo();
+        page.submit();
+        auto *formula = page.findChild<RecordText *>(QStringLiteral("recordFormula"));
+        QCOMPARE(formula->toPlainText(), before);
+        QCOMPARE(colorAt(formula->document(), 0), QColor("#c7adff"));
+        QTest::keyClick(edit, Qt::Key_3, Qt::AltModifier);
+        edit->setPlainText(QStringLiteral("0xFEED & ans"));
+        for (int i = 0; i < 6; ++i) QVERIFY(!colorAt(edit->document(), i).isValid());
+        QVERIFY(colorAt(edit->document(), 7).isValid());
+    }
+    void bitAnswerRangeAndKeyboardNavigation()
+    {
+        CalculatorPage page;
+        prepare(page, QString());
+        QTest::keyClick(page.input(), Qt::Key_3, Qt::AltModifier);
+        page.input()->setPlainText(QStringLiteral("1024"));
+        page.submit();
+        setProgrammerConfig(page, 8, true);
+        auto *open = page.findChild<QPushButton *>(QStringLiteral("openCalculatorTool"));
+        open->click();
+        auto *d = page.findChild<QDialog *>(QStringLiteral("bitEditorDialog"));
+        QVERIFY(d);
+        auto *dec = d->findChild<RecordText *>(QStringLiteral("bitDEC"));
+        QCOMPARE(dec->toPlainText(), QStringLiteral("0"));
+        QVERIFY(d->findChild<QLabel *>(QStringLiteral("toolFeedback"))->text().contains(QStringLiteral("超出")));
+        auto *low = d->findChild<QAbstractButton *>(QStringLiteral("bit0"));
+        auto *high = d->findChild<QAbstractButton *>(QStringLiteral("bit7"));
+        low->setFocus();
+        QTRY_VERIFY(low->hasFocus());
+        QTest::keyClick(low, Qt::Key_Home);
+        QTRY_VERIFY(high->hasFocus());
+        QTest::keyClick(high, Qt::Key_Space);
+        QCOMPARE(dec->toPlainText(), QStringLiteral("-128"));
+        d->findChild<QPushButton *>(QStringLiteral("bitsFromAnswer"))->click();
+        QCOMPARE(dec->toPlainText(), QStringLiteral("-128"));
+        d->findChild<QPushButton *>(QStringLiteral("bitsLeft"))->click();
+        QCOMPARE(dec->toPlainText(), QStringLiteral("0"));
+        QVERIFY(d->findChild<QLabel *>(QStringLiteral("bitSummary"))->text().contains(QStringLiteral("回绕")));
+        d->reject();
+        QCOMPARE(page.history().programmerAnswer().text(), QStringLiteral("1024"));
+        QCOMPARE(page.history().count(), 1);
+    }
+    void dataAnalysisIsExplicitAndUndoable()
+    {
+        CalculatorPage page;
+        prepare(page, QStringLiteral("6*7"));
+        page.submit();
+        setDraft(page, QStringLiteral("2*old+3"), 5, 2);
+        QTest::keyClick(page.input(), Qt::Key_4, Qt::AltModifier);
+        auto *dialog = page.findChild<QDialog *>(QStringLiteral("statisticsDialog"));
+        QVERIFY(dialog && dialog->isVisible());
+        auto *edit = dialog->findChild<QPlainTextEdit *>(QStringLiteral("seriesInput"));
+        auto *insert = dialog->findChild<QPushButton *>(QStringLiteral("insertToolResult"));
+        auto *copy = dialog->findChild<QPushButton *>(QStringLiteral("copySeriesValue"));
+        auto *table = dialog->findChild<QPushButton *>(QStringLiteral("copySeriesTable"));
+        auto *summary = dialog->findChild<QLabel *>(QStringLiteral("seriesSummary"));
+        auto *message = dialog->findChild<QLabel *>(QStringLiteral("toolFeedback"));
+        QVERIFY(edit && insert && copy && table && summary && message);
+        QVERIFY(!insert->isEnabled() && !copy->isEnabled() && !table->isEnabled());
+        edit->setPlainText(QStringLiteral("1.2, 2\n  3+4"));
+        QTest::keyClick(edit, Qt::Key_Return, Qt::ControlModifier);
+        QCOMPARE(edit->textCursor().selectedText(), QStringLiteral("3+4"));
+        QVERIFY(message->text().contains(QStringLiteral("第 2 行")));
+        edit->setPlainText(QStringLiteral("1,100,2,3"));
+        QVERIFY(!summary->isVisible());
+        QTest::keyClick(edit, Qt::Key_Return, Qt::ControlModifier);
+        QVERIFY(summary->isVisible());
+        auto *chart = dialog->findChild<SeriesChart *>();
+        QTRY_VERIFY(chart->width() > 100);
+        QTest::mouseClick(chart, Qt::LeftButton, Qt::NoModifier, QPoint(chart->width() - 1, chart->height() / 2));
+        QCOMPARE(chart->index(), 3);
+        QCOMPARE(dialog->findChild<RecordText *>(QStringLiteral("seriesPoint"))->toPlainText(), QStringLiteral("第 4 项  ·  3"));
+        dialog->findChild<QAbstractButton *>(QStringLiteral("statistic2"))->click();
+        copy->click();
+        QCOMPARE(QApplication::clipboard()->text(), QStringLiteral("2.5"));
+        table->click();
+        const auto copied = QApplication::clipboard()->text();
+        QVERIFY(copied.contains(QStringLiteral("中位数\t2.5\t")));
+        QVERIFY(copied.contains(QStringLiteral("极差\t99\t")));
+        page.submit();
+        page.routeEdit(QStringLiteral("actionpaste"));
+        QCOMPARE(page.input()->toPlainText(), QStringLiteral("2*old+3"));
+        QCOMPARE(page.history().count(), 1);
+        insert->click();
+        QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+        QCOMPARE(page.input()->toPlainText(), QStringLiteral("2*median(1,100,2,3)+3"));
+        QCOMPARE(page.history().answer().text(), QStringLiteral("42"));
+        page.input()->undo();
+        QCOMPARE(page.input()->toPlainText(), QStringLiteral("2*old+3"));
+        page.input()->redo();
+        page.submit();
+        QCOMPARE(page.history().answer().text(), QStringLiteral("8"));
+        QCOMPARE(page.history().count(), 2);
+    }
+    void toolHistoryAndInputInvalidation()
+    {
+        CalculatorPage page;
+        prepare(page, QStringLiteral("sin(0)"));
+        page.submit();
+        page.input()->setPlainText(QStringLiteral("1/0"));
+        page.submit();
+        QVERIFY(defineFormula(page, QStringLiteral("S=x*2")));
+        page.input()->setPlainText(QStringLiteral("x=2.5"));
+        page.submit();
+        page.findChild<QAction *>(QStringLiteral("programmerCalculationMode"))->trigger();
+        page.input()->setPlainText(QStringLiteral("0xFA"));
+        page.submit();
+        page.findChild<QAction *>(QStringLiteral("normalCalculationMode"))->trigger();
+        auto *open = page.findChild<QPushButton *>(QStringLiteral("openCalculatorTool"));
+        open->click();
+        auto *d = page.findChild<QDialog *>(QStringLiteral("statisticsDialog"));
+        QVERIFY(d);
+        auto *edit = d->findChild<QPlainTextEdit *>(QStringLiteral("seriesInput"));
+        auto *run = d->findChild<QPushButton *>(QStringLiteral("runSeries"));
+        auto *insert = d->findChild<QPushButton *>(QStringLiteral("insertToolResult"));
+        auto *copy = d->findChild<QPushButton *>(QStringLiteral("copySeriesValue"));
+        d->findChild<QPushButton *>(QStringLiteral("fillSeriesHistory"))->click();
+        QCOMPARE(edit->toPlainText(), QStringLiteral("0\n5"));
+        run->click();
+        QVERIFY(insert->isEnabled());
+        edit->insertPlainText(QStringLiteral("1"));
+        QVERIFY(!insert->isEnabled() && !copy->isEnabled());
+        QVERIFY(!d->findChild<SeriesChart *>()->isVisible());
+        d->findChild<QPushButton *>(QStringLiteral("showSeriesGenerator"))->click();
+        d->findChild<QLineEdit *>(QStringLiteral("seriesStart"))->setText(QStringLiteral("0.1"));
+        d->findChild<QLineEdit *>(QStringLiteral("seriesStep"))->setText(QStringLiteral("-0.02"));
+        d->findChild<QSpinBox *>(QStringLiteral("seriesCount"))->setValue(3);
+        d->findChild<QPushButton *>(QStringLiteral("generateSeries"))->click();
+        QCOMPARE(edit->toPlainText(), QStringLiteral("0.1\n0.08\n0.06"));
+        run->click();
+        copy->click();
+        QCOMPARE(QApplication::clipboard()->text(), QStringLiteral("0.24"));
+        edit->setPlainText(QStringLiteral("1e50 1 2"));
+        run->click();
+        QVERIFY(!insert->isEnabled() && !copy->isEnabled());
+        d->findChild<QAbstractButton *>(QStringLiteral("statistic2"))->click();
+        QVERIFY(insert->isEnabled() && copy->isEnabled());
+        d->reject();
+        QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+        open->click();
+        d = page.findChild<QDialog *>(QStringLiteral("statisticsDialog"));
+        QVERIFY(d);
+        QCOMPARE(d->findChild<QPlainTextEdit *>(QStringLiteral("seriesInput"))->toPlainText(), QStringLiteral("1e50 1 2"));
+        QVERIFY(!d->findChild<QPushButton *>(QStringLiteral("insertToolResult"))->isEnabled());
+        d->reject();
+        QCOMPARE(page.history().count(), 4);
+        QCOMPARE(page.history().programmerAnswer().text(), QStringLiteral("250"));
+        QCOMPARE(page.history().answer().text(), QStringLiteral("5"));
+    }
+    void parameterTrialIsIndependentAndUndoable()
+    {
+        CalculatorPage page;
+        prepare(page, QStringLiteral("12"));
+        page.submit();
+        QVERIFY(defineFormula(page, QStringLiteral("P=ans+K/x")));
+        const QString original = QStringLiteral("  x = -1.5  \n\n K= 8 ");
+        setDraft(page, original, 2, 6);
+        auto *open = page.findChild<QPushButton *>(QStringLiteral("openCalculatorTool"));
+        open->click();
+        auto *d = page.findChild<QDialog *>(QStringLiteral("trialDialog"));
+        QVERIFY(d);
+        auto *select = d->findChild<QComboBox *>(QStringLiteral("trialVariable"));
+        auto *edit = d->findChild<QPlainTextEdit *>(QStringLiteral("seriesInput"));
+        auto *table = d->findChild<QTableWidget *>(QStringLiteral("trialResults"));
+        auto *insert = d->findChild<QPushButton *>(QStringLiteral("insertToolResult"));
+        auto *copy = d->findChild<QPushButton *>(QStringLiteral("copySeriesValue"));
+        select->setCurrentText(QStringLiteral("x"));
+        edit->setPlainText(QStringLiteral("-2\n0\n4"));
+        QTest::keyClick(edit, Qt::Key_Return, Qt::ControlModifier);
+        QTRY_COMPARE(table->rowCount(), 3);
+        QCOMPARE(table->item(0, 1)->text(), QStringLiteral("8"));
+        QCOMPARE(table->item(1, 1)->text(), QStringLiteral("无法计算"));
+        QCOMPARE(table->item(2, 1)->text(), QStringLiteral("14"));
+        auto *chart = d->findChild<SeriesChart *>();
+        QTest::keyClick(chart, Qt::Key_Right);
+        QCOMPARE(table->currentRow(), 1);
+        QVERIFY(!insert->isEnabled() && !copy->isEnabled());
+        d->findChild<QPushButton *>(QStringLiteral("copySeriesTable"))->click();
+        const auto tsv = QApplication::clipboard()->text();
+        QVERIFY(tsv.startsWith(QStringLiteral("x\tP\t来源或错误\n-2\t8\t\n0\t\t")));
+        QVERIFY(tsv.endsWith(QStringLiteral("\n4\t14\t")));
+        table->setCurrentCell(2, 1);
+        QCOMPARE(chart->index(), 2);
+        QVERIFY(insert->isEnabled());
+        select->setCurrentText(QStringLiteral("K"));
+        QVERIFY(!insert->isEnabled());
+        select->setCurrentText(QStringLiteral("x"));
+        QTest::keyClick(edit, Qt::Key_Return, Qt::ControlModifier);
+        QTRY_VERIFY(insert->isEnabled());
+        table->setCurrentCell(2, 1);
+        insert->click();
+        QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+        QCOMPARE(page.input()->toPlainText(), QStringLiteral("  x = 4  \n\n K= 8 "));
+        QCOMPARE(page.history().count(), 1);
+        QCOMPARE(page.history().answer().text(), QStringLiteral("12"));
+        page.input()->undo();
+        QCOMPARE(page.input()->toPlainText(), original);
+        page.input()->redo();
+        page.submit();
+        QCOMPARE(page.history().records().last().parameterInput, QStringLiteral("  x = 4  \n\n K= 8 "));
+        QCOMPARE(page.history().answer().text(), QStringLiteral("14"));
+    }
+    void bitEditorBoundaries_data()
+    {
+        QTest::addColumn<int>("width");
+        QTest::addColumn<bool>("sign");
+        for (int bits : {8, 16, 32, 64})
+            for (bool sign : {true, false})
+                QTest::newRow(qPrintable(QStringLiteral("%1-%2").arg(bits).arg(sign))) << bits << sign;
+    }
+    void bitEditorBoundaries()
+    {
+        QFETCH(int, width);
+        QFETCH(bool, sign);
+        CalculatorPage page;
+        prepare(page, QString());
+        QTest::keyClick(page.input(), Qt::Key_3, Qt::AltModifier);
+        setProgrammerConfig(page, width, sign);
+        page.input()->setPlainText(QStringLiteral("32"));
+        page.submit();
+        setDraft(page, QStringLiteral("1 | 0x03"), 4, 8);
+        QTest::keyClick(page.input(), Qt::Key_4, Qt::AltModifier);
+        auto *d = page.findChild<QDialog *>(QStringLiteral("bitEditorDialog"));
+        QVERIFY(d);
+        auto *hex = d->findChild<RecordText *>(QStringLiteral("bitHEX"));
+        auto *dec = d->findChild<RecordText *>(QStringLiteral("bitDEC"));
+        auto *input = d->findChild<QLineEdit *>(QStringLiteral("bitExpression"));
+        QVERIFY(hex && dec && input);
+        QCOMPARE(dec->toPlainText(), QStringLiteral("32"));
+        QCOMPARE(input->text(), QStringLiteral("0x03"));
+        QTest::keyClick(input, Qt::Key_Return);
+        QCOMPARE(dec->toPlainText(), QStringLiteral("3"));
+        input->setText(QStringLiteral("1/0"));
+        d->findChild<QPushButton *>(QStringLiteral("loadBits"))->click();
+        QCOMPARE(dec->toPlainText(), QStringLiteral("3"));
+        QVERIFY(d->findChild<QLabel *>(QStringLiteral("toolFeedback"))->property("error").toBool());
+        d->findChild<QPushButton *>(QStringLiteral("bitsFill"))->click();
+        QCOMPARE(hex->toPlainText(), QStringLiteral("0x") + QString(width / 4, 'F'));
+        const auto mask = ~quint64(0) >> (64 - width);
+        QCOMPARE(dec->toPlainText(), sign ? QStringLiteral("-1") : QString::number(mask));
+        d->findChild<QPushButton *>(QStringLiteral("bitsNot"))->click();
+        QCOMPARE(dec->toPlainText(), QStringLiteral("0"));
+        auto *top = d->findChild<QAbstractButton *>(QStringLiteral("bit%1").arg(width - 1));
+        top->click();
+        const auto highBit = quint64(1) << (width - 1);
+        QCOMPARE(dec->toPlainText(), (sign ? QStringLiteral("-") : QString()) + QString::number(highBit));
+        d->findChild<QPushButton *>(QStringLiteral("bitsRight"))->click();
+        QCOMPARE(dec->toPlainText(), (sign ? QStringLiteral("-") : QString()) + QString::number(highBit / 2));
+        if (sign)
+        {
+            d->findChild<QPushButton *>(QStringLiteral("bitsLogicalRight"))->click();
+            QCOMPARE(dec->toPlainText(), QString::number((highBit + highBit / 2) / 2));
+        }
+        d->findChild<QPushButton *>(QStringLiteral("bitsClear"))->click();
+        top->click();
+        auto *low = d->findChild<QAbstractButton *>(QStringLiteral("bit0"));
+        QTest::keyClick(low, Qt::Key_Space);
+        QVERIFY(low->isChecked() && top->isChecked());
+        d->findChild<QPushButton *>(QStringLiteral("copyBitsBIN"))->click();
+        QCOMPARE(QApplication::clipboard()->text(), QStringLiteral("0b1") + QString(width - 2, '0') + QLatin1Char('1'));
+        const QString pattern = hex->toPlainText();
+        d->findChild<QPushButton *>(QStringLiteral("insertToolResult"))->click();
+        QCOMPARE(page.input()->toPlainText(), QStringLiteral("1 | ") + pattern);
+        QCOMPARE(page.history().programmerAnswer().text(), QStringLiteral("32"));
+        QCOMPARE(page.history().count(), 1);
+        page.input()->undo();
+        QCOMPARE(page.input()->toPlainText(), QStringLiteral("1 | 0x03"));
+        page.input()->redo();
+        page.submit();
+        QCOMPARE(page.history().programmerAnswer().bits(), highBit | 1);
+        QCOMPARE(page.history().answer().text(), QStringLiteral("0"));
+    }
+    void toolShowcase_data()
+    {
+        QTest::addColumn<int>("mode");
+        QTest::addColumn<bool>("dark");
+        QTest::addColumn<int>("width");
+        QTest::addColumn<int>("height");
+        QTest::addColumn<int>("pt");
+        for (int mode = 1; mode <= 3; ++mode)
+        {
+            for (bool dark : {false, true})
+            {
+                auto tag = QStringLiteral("%1-%2").arg(mode).arg(dark ? QStringLiteral("dark") : QStringLiteral("light"));
+                QTest::newRow(qPrintable(tag)) << mode << dark << 960 << 670 << 12;
+                tag += QStringLiteral("-narrow");
+                QTest::newRow(qPrintable(tag)) << mode << dark << 480 << 610 << 16;
+            }
+        }
+    }
+    void toolShowcase()
+    {
+        QFETCH(int, mode);
+        QFETCH(bool, dark);
+        QFETCH(int, width);
+        QFETCH(int, height);
+        QFETCH(int, pt);
+        CalculatorPage page;
+        auto font = page.font();
+        font.setPointSize(pt);
+        page.setFont(font);
+        QPalette colors = page.palette();
+        colors.setColor(QPalette::Window, QColor(dark ? "#202329" : "#f0f0f0"));
+        colors.setColor(QPalette::Base, QColor(dark ? "#202329" : "#ffffff"));
+        colors.setColor(QPalette::Text, QColor(dark ? "#e4e8ef" : "#202329"));
+        colors.setColor(QPalette::WindowText, colors.color(QPalette::Text));
+        page.setPalette(colors);
+        prepare(page, QString());
+        page.resize(width, height + 60);
+        QTest::keyClick(page.input(), Qt::Key_1 + mode - 1, Qt::AltModifier);
+        const auto directory = qEnvironmentVariable("CALCTABDD_SCREENSHOT_DIR");
+        const auto tag = QString::fromLatin1(QTest::currentDataTag());
+        auto screenshot = [&](QWidget *surface, QString name) {
+            if (directory.isEmpty()) return;
+            QVERIFY(QDir().mkpath(directory));
+            QCoreApplication::processEvents();
+            QVERIFY(surface->grab().save(directory + QLatin1Char('/') + name + QLatin1Char('-') + tag + QStringLiteral(".png")));
+        };
+        auto *tool = page.findChild<QPushButton *>(QStringLiteral("openCalculatorTool"));
+        auto *example = page.findChild<QPushButton *>(QStringLiteral("useExample"));
+        auto *scroll = page.findChild<QScrollArea *>(QStringLiteral("formulaComposerScroll"));
+        QVERIFY(tool && example && scroll);
+        QTRY_VERIFY(([&]() {
+            scroll->ensureWidgetVisible(tool, 0, 0);
+            return page.childAt(tool->mapTo(&page, tool->rect().center())) == tool;
+        })());
+        QTRY_VERIFY(example->isVisible());
+        screenshot(&page, QStringLiteral("welcome"));
+        QTest::mouseClick(example, Qt::LeftButton);
+        QCOMPARE(page.history().count(), 0);
+        if (mode == 2)
+        {
+            auto *def = page.findChild<QPlainTextEdit *>(QStringLiteral("currentCustomDefinition"));
+            QCOMPARE(def->toPlainText(), QStringLiteral("S=w*h"));
+            QVERIFY(defineFormula(page, QStringLiteral("P=round(price*qty*(1-rate/100),2)")));
+            page.input()->setPlainText(QStringLiteral("price=79.9\nqty=12\nrate=10"));
+            page.submit();
+            page.input()->setPlainText(QStringLiteral("price=79.9\nqty=18\nrate=15"));
+            page.submit();
+        }
+        else if (mode == 3)
+        {
+            QCOMPARE(page.input()->toPlainText(), QStringLiteral("(0x12 & 0x0F) << 4"));
+            setProgrammerConfig(page, 32, true);
+            page.submit();
+            page.input()->setPlainText(QStringLiteral("0x5A12C300 | ans"));
+            page.submit();
+            page.findChildren<QToolButton *>(QStringLiteral("toggleRadixDetails")).last()->click();
+        }
+        else
+        {
+            QCOMPARE(page.input()->toPlainText(), QStringLiteral("(128 + 256) / 3"));
+            page.input()->undo();
+            QVERIFY(page.input()->document()->isEmpty());
+            for (const auto &s : QStringList{"0.1 + 0.2", "(1299 + 899) * 0.85", "round(ans / 12, 2)", "median(18, 24, 21, 100)"})
+            {
+                page.input()->setPlainText(s);
+                page.submit();
+            }
+        }
+        const auto answer = page.history().answer();
+        const auto integer = page.history().programmerAnswer();
+        const int count = page.history().count();
+        auto *timer = page.findChild<QTimer *>(QStringLiteral("calculationStatusTimer"));
+        QVERIFY(QMetaObject::invokeMethod(timer, "timeout", Qt::DirectConnection));
+        QCoreApplication::processEvents();
+        screenshot(&page, QStringLiteral("workspace"));
+        QTest::mouseClick(tool, Qt::LeftButton);
+        auto *dialog = page.findChild<QDialog *>();
+        QVERIFY(dialog && dialog->isVisible() && dialog->isModal());
+        dialog->resize(width, height);
+        auto *area = dialog->findChild<QScrollArea *>(QStringLiteral("toolScroll"));
+        auto *insert = dialog->findChild<QPushButton *>(QStringLiteral("insertToolResult"));
+        QVERIFY(area && insert);
+        if (mode == 3)
+        {
+            QCOMPARE(dialog->findChild<RecordText *>(QStringLiteral("bitHEX"))->toPlainText(), QStringLiteral("0x5A12C320"));
+            auto *bit = dialog->findChild<QAbstractButton *>(QStringLiteral("bit31"));
+            QTRY_VERIFY(([&]() {
+                area->ensureWidgetVisible(bit, 0, 0);
+                return dialog->childAt(bit->mapTo(dialog, bit->rect().center())) == bit;
+            })());
+            QTest::mouseClick(bit, Qt::LeftButton);
+            QCOMPARE(dialog->findChild<RecordText *>(QStringLiteral("bitHEX"))->toPlainText(), QStringLiteral("0xDA12C320"));
+        }
+        else
+        {
+            auto *edit = dialog->findChild<QPlainTextEdit *>(QStringLiteral("seriesInput"));
+            auto *run = dialog->findChild<QPushButton *>(QStringLiteral("runSeries"));
+            QVERIFY(edit && run);
+            if (mode == 1) dialog->findChild<QPushButton *>(QStringLiteral("fillSeriesExample"))->click();
+            else
+            {
+                dialog->findChild<QComboBox *>(QStringLiteral("trialVariable"))->setCurrentText(QStringLiteral("rate"));
+                edit->setPlainText(QStringLiteral("0\n5\n10\n12\n15\n20\n25\n30"));
+            }
+            QVERIFY(!insert->isEnabled());
+            QTRY_VERIFY(([&]() {
+                area->ensureWidgetVisible(run, 0, 0);
+                return dialog->childAt(run->mapTo(dialog, run->rect().center())) == run;
+            })());
+            QTest::mouseClick(run, Qt::LeftButton);
+            QTRY_VERIFY(insert->isEnabled());
+            auto *chart = dialog->findChild<SeriesChart *>();
+            QVERIFY(chart);
+            QTest::keyClick(chart, Qt::Key_End);
+            QTest::keyClick(chart, Qt::Key_Left);
+            QCOMPARE(chart->index(), mode == 1 ? 10 : 6);
+            if (mode == 1) dialog->findChild<QAbstractButton *>(QStringLiteral("statistic2"))->click();
+            if (mode == 2) dialog->findChild<QTableWidget *>(QStringLiteral("trialResults"))->setCurrentCell(3, 0);
+        }
+        QTRY_VERIFY(dialog->rect().contains(QRect(insert->mapTo(dialog, QPoint()), insert->size())));
+        QTRY_COMPARE(dialog->childAt(insert->mapTo(dialog, insert->rect().center())), insert);
+        QTRY_COMPARE(area->horizontalScrollBar()->maximum(), 0);
+        QTRY_COMPARE(dialog->width(), width);
+        QCoreApplication::processEvents();
+        if (width > 500) QTRY_COMPARE(area->verticalScrollBar()->maximum(), 0);
+        screenshot(dialog, QStringLiteral("tool"));
+        dialog->reject();
+        QCOMPARE(page.history().answer(), answer);
+        QCOMPARE(page.history().programmerAnswer(), integer);
+        QCOMPARE(page.history().count(), count);
+    }
+    void historyFinderFiltersCopiesAndRecalls()
+    {
+        CalculatorPage page;
+        prepare(page, QStringLiteral("6*7"));
+        auto *find = page.findChild<QPushButton *>(QStringLiteral("findHistoryButton"));
+        QVERIFY(find && !find->isEnabled());
+        page.submit();
+        QVERIFY(find->isEnabled());
+        page.input()->setPlainText(QStringLiteral("sqrt(-1)"));
+        page.submit();
+        QVERIFY(defineFormula(page, QStringLiteral("Area=width*height")));
+        page.input()->setPlainText(QStringLiteral("width=9\nheight=5"));
+        page.submit();
+        QTest::keyClick(page.input(), Qt::Key_3, Qt::AltModifier);
+        setProgrammerConfig(page, 8, true);
+        page.input()->setPlainText(QStringLiteral("-1"));
+        page.submit();
+        QTest::keyClick(page.input(), Qt::Key_1, Qt::AltModifier);
+        setDraft(page, QStringLiteral("100+4"), 5, 4);
+        QTest::keyClick(page.input(), Qt::Key_K, Qt::ControlModifier);
+        auto *d = page.findChild<QDialog *>(QStringLiteral("historyFinder"));
+        QVERIFY(d && d->isVisible());
+        d->resize(800, 560);
+        auto *list = d->findChild<QListView *>(QStringLiteral("historyMatches"));
+        auto *query = d->findChild<QLineEdit *>(QStringLiteral("historyQuery"));
+        auto *filter = d->findChild<QComboBox *>(QStringLiteral("historyFilter"));
+        auto *copy = d->findChild<QPushButton *>(QStringLiteral("copyFoundValue"));
+        auto *insert = d->findChild<QPushButton *>(QStringLiteral("insertFoundValue"));
+        auto *recall = d->findChild<QPushButton *>(QStringLiteral("recallFoundFormula"));
+        QVERIFY(list && query && filter && copy && insert && recall);
+        QCOMPARE(list->model()->rowCount(), 4);
+        QCOMPARE(list->currentIndex().data(Qt::UserRole).toULongLong(), quint64(4));
+        QTest::keyClick(query, Qt::Key_Down);
+        QCOMPARE(list->currentIndex().data(Qt::UserRole).toULongLong(), quint64(3));
+        const auto directory = qEnvironmentVariable("CALCTABDD_SCREENSHOT_DIR");
+        if (!directory.isEmpty())
+        {
+            QVERIFY(QDir().mkpath(directory));
+            QCoreApplication::processEvents();
+            QVERIFY(d->grab().save(directory + QStringLiteral("/history-finder.png")));
+        }
+        for (const auto &key : QStringList{"0xff", "0b11111111", "0o377"})
+        {
+            query->setText(key);
+            QCOMPARE(list->model()->rowCount(), 1);
+            QCOMPARE(list->currentIndex().data(Qt::UserRole).toULongLong(), quint64(4));
+        }
+        copy->click();
+        QCOMPARE(QApplication::clipboard()->text(), QStringLiteral("-1"));
+        QCOMPARE(page.input()->textCursor().anchor(), 5);
+        query->clear();
+        filter->setCurrentIndex(1);
+        QCOMPARE(list->model()->rowCount(), 2);
+        filter->setCurrentIndex(4);
+        QCOMPARE(list->model()->rowCount(), 1);
+        QCOMPARE(list->currentIndex().data(Qt::UserRole).toULongLong(), quint64(2));
+        QVERIFY(recall->isEnabled() && !copy->isEnabled() && !insert->isEnabled());
+        QTest::keyClick(query, Qt::Key_Return, Qt::ControlModifier);
+        QVERIFY(d->isVisible());
+        filter->setCurrentIndex(2);
+        query->setText(QStringLiteral("sqrt"));
+        QCOMPARE(list->model()->rowCount(), 0);
+        QVERIFY(!recall->isEnabled() && !insert->isEnabled());
+        for (const auto &text : QStringList{"Width=9", "AREA=", "45", "#03"})
+        {
+            query->setText(text);
+            QCOMPARE(list->model()->rowCount(), 1);
+            QCOMPARE(list->currentIndex().data(Qt::UserRole).toULongLong(), quint64(3));
+        }
+        QInputMethodEvent composition(QStringLiteral("拼"), {}), ended;
+        QApplication::sendEvent(query, &composition);
+        QVERIFY(!recall->isEnabled());
+        QApplication::sendEvent(query, &ended);
+        QVERIFY(recall->isEnabled());
+        QTest::keyClick(query, Qt::Key_Return);
+        QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+        QCOMPARE(page.input()->toPlainText(), QStringLiteral("width=9\nheight=5"));
+        QCOMPARE(page.history().answer().text(), QStringLiteral("45"));
+        QCOMPARE(page.history().count(), 4);
+        QTest::keyClick(page.input(), Qt::Key_Down, Qt::AltModifier);
+        QTest::keyClick(page.input(), Qt::Key_Down, Qt::AltModifier);
+        QCOMPARE(page.input()->toPlainText(), QStringLiteral("100+4"));
+        QCOMPARE(page.input()->textCursor().anchor(), 5);
+        QCOMPARE(page.input()->textCursor().position(), 4);
+        find->click();
+        d = page.findChild<QDialog *>(QStringLiteral("historyFinder"));
+        query = d->findChild<QLineEdit *>(QStringLiteral("historyQuery"));
+        query->setText(QStringLiteral("#01"));
+        QTest::keyClick(query, Qt::Key_Return, Qt::ControlModifier);
+        QCOMPARE(page.input()->toPlainText(), QStringLiteral("100+42"));
+        QCOMPARE(page.history().count(), 4);
+        page.input()->undo();
+        QCOMPARE(page.input()->toPlainText(), QStringLiteral("100+4"));
+    }
     void maximumSessionRestoresWithBoundedRecordWidgets()
     {
         QTemporaryDir directory;
@@ -175,6 +936,25 @@ private slots:
         QCOMPARE(page.history().answer().text(), QStringLiteral("10000"));
         QCOMPARE(page.history().count(), 10000);
         QCOMPARE(displayedRecordIds(page).size(), 100);
+
+        page.findChild<QPushButton *>(QStringLiteral("findHistoryButton"))->click();
+        auto *finder = page.findChild<QDialog *>(QStringLiteral("historyFinder"));
+        QVERIFY(finder);
+        auto *list = finder->findChild<QListView *>(QStringLiteral("historyMatches"));
+        auto *query = finder->findChild<QLineEdit *>(QStringLiteral("historyQuery"));
+        QCOMPARE(list->model()->rowCount(), 10000);
+        QCOMPARE(displayedRecordIds(page).size(), 100);
+        query->setText(QStringLiteral("#17"));
+        QCOMPARE(list->model()->rowCount(), 1);
+        QTest::keyClick(query, Qt::Key_Return);
+        QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+        QCOMPARE(page.input()->toPlainText(), QStringLiteral("17"));
+        QCOMPARE(displayedRecordIds(page).first(), 1);
+        QCOMPARE(displayedRecordIds(page).size(), 100);
+        const auto *target = page.findChildren<QFrame *>(QStringLiteral("calculationRecord")).at(16);
+        auto *scroll = page.findChild<QScrollArea *>(QStringLiteral("calculationHistory"));
+        QTRY_VERIFY(scroll->viewport()->rect().contains(target->mapTo(scroll->viewport(), target->rect().center())));
+        QCOMPARE(page.history().answer().text(), QStringLiteral("10000"));
 
         page.findChild<QPushButton *>(QStringLiteral("clearSessionButton"))->click();
         auto *confirmation = page.findChild<QDialog *>(QStringLiteral("clearSessionConfirmation"));
@@ -1723,7 +2503,7 @@ private slots:
         page.input()->setPlainText(QStringLiteral("@"));
         page.input()->moveCursor(QTextCursor::End);
         QTRY_VERIFY(completion(page)->isVisible());
-        QCOMPARE(completion(page)->model()->rowCount(), 29);
+        QCOMPARE(completion(page)->model()->rowCount(), 30);
     }
     void programmerHelpWorkflowSurvivesSessionRestore()
     {
@@ -4750,6 +5530,7 @@ private slots:
         QTest::newRow("binary-function") << QStringLiteral("@pow") << 4 << QStringLiteral("pow(, )") << 4;
         QTest::newRow("chinese-root") << QStringLiteral("@平方根") << 4 << QStringLiteral("sqrt()") << 5;
         QTest::newRow("chinese-cube-root") << QStringLiteral("@立方根") << 4 << QStringLiteral("cbrt()") << 5;
+        QTest::newRow("chinese-median") << QStringLiteral("@中位数") << 4 << QStringLiteral("median()") << 7;
         QTest::newRow("chinese-average") << QStringLiteral("@平均值") << 4 << QStringLiteral("avg()") << 4;
         QTest::newRow("digit-function") << QStringLiteral("@atan2") << 6 << QStringLiteral("atan2(, )") << 6;
         QTest::newRow("digit-function-existing-call") << QStringLiteral("@log2(8)") << 5 << QStringLiteral("log2(8)") << 5;
@@ -4783,7 +5564,7 @@ private slots:
         prepare(page, QString());
         QTest::keyClicks(page.input(), "@");
         QTRY_VERIFY(completion(page)->isVisible());
-        QCOMPARE(completion(page)->model()->rowCount(), 29);
+        QCOMPARE(completion(page)->model()->rowCount(), 30);
         QTest::keyClicks(page.input(), "s");
         QStringList candidates;
         for (int i = 0; i < completion(page)->model()->rowCount(); ++i)
