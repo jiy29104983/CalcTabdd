@@ -59,26 +59,26 @@ void SeriesChart::setValues(const QStringList &values)
     m_minimum.clear();
     m_maximum.clear();
     m_heights.fill(-1, values.size());
-    QVector<DecimalValue> data(values.size());
+    QVector<DecimalValue> samples(values.size());
     int low = -1, high = -1;
     for (int i = 0; i < values.size(); ++i)
     {
-        if (DecimalValue::parse(values.at(i), data[i]) != DecimalError::None) continue;
-        if (low < 0 || DecimalValue::compare(data.at(i), data.at(low)) < 0) low = i;
-        if (high < 0 || DecimalValue::compare(data.at(i), data.at(high)) > 0) high = i;
+        if (DecimalValue::parse(values.at(i), samples[i]) != DecimalError::None) continue;
+        if (low < 0 || DecimalValue::compare(samples.at(i), samples.at(low)) < 0) low = i;
+        if (high < 0 || DecimalValue::compare(samples.at(i), samples.at(high)) > 0) high = i;
         m_heights[i] = 0.5;
     }
     if (low >= 0)
     {
         m_minimum = values.at(low);
         m_maximum = values.at(high);
-        const int exponent = qMax(order(data.at(low)), order(data.at(high)));
-        const auto bottom = scaled(data.at(low), exponent);
-        const double span = difference(scaled(data.at(high), exponent), bottom);
+        const int exponent = qMax(order(samples.at(low)), order(samples.at(high)));
+        const auto bottom = scaled(samples.at(low), exponent);
+        const double span = difference(scaled(samples.at(high), exponent), bottom);
         if (span > 0)
-            for (int i = 0; i < data.size(); ++i)
+            for (int i = 0; i < samples.size(); ++i)
                 if (m_heights.at(i) >= 0)
-                    m_heights[i] = qBound(0.0, difference(scaled(data.at(i), exponent), bottom) / span, 1.0);
+                    m_heights[i] = qBound(0.0, difference(scaled(samples.at(i), exponent), bottom) / span, 1.0);
     }
     setIndex(values.isEmpty() ? -1 : 0);
     update();

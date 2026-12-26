@@ -11,6 +11,7 @@ class QAbstractButton;
 namespace CalculatorStyle {
 QColor blend(const QColor &base, const QColor &ink, int percent);
 void prepareButton(QAbstractButton *button);
+void applyPlaceholderColor(QWidget *editor, const QPalette &source);
 QPalette palette(const QPalette &source);
 QPalette surfacePalette(const QWidget *widget);
 QString sheet(const QPalette &source, const QFont &font);

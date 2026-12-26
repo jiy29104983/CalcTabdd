@@ -134,7 +134,75 @@ class PageTests : public QObject
                 ids.append(card->findChild<QLabel *>(QStringLiteral("recordNumber"))->text().toInt());
         return ids;
     }
+    template<typename Editor>
+    bool readablePlaceholder(Editor *edit, bool dark)
+    {
+        if (!edit || !edit->isVisible() || edit->placeholderText().isEmpty()) return false;
+        const QString text = edit->placeholderText();
+        const QImage shown = edit->grab().toImage();
+        edit->setPlaceholderText(QString());
+        const QImage empty = edit->grab().toImage();
+        edit->setPlaceholderText(text);
+        if (shown.isNull() || shown.size() != empty.size()) return false;
+        // 比较渲染出的笔画和空白背景。避开左端的闪烁光标，不能只检查调色板中配置的色值。
+        const int margin = qRound(24 * shown.devicePixelRatio());
+        int legible = 0;
+        for (int y = 3; y < shown.height() - 3; ++y)
+            for (int x = margin; x < shown.width() - margin; ++x)
+            {
+                const int delta = qGray(shown.pixel(x, y)) - qGray(empty.pixel(x, y));
+                if ((dark ? delta : -delta) > 85 && ++legible >= 30) return true;
+            }
+        return false;
+    }
 private slots:
+    void toolPlaceholderContrastSurvivesPaletteChanges()
+    {
+        CalculatorPage page;
+        prepare(page, QString());
+        const auto theme = [&page](bool dark) {
+            auto colors = page.palette();
+            colors.setColor(QPalette::Window, QColor(dark ? "#202329" : "#f0f0f0"));
+            colors.setColor(QPalette::Base, QColor(dark ? "#202329" : "#ffffff"));
+            colors.setColor(QPalette::Text, QColor(dark ? "#e4e8ef" : "#202329"));
+            colors.setColor(QPalette::WindowText, colors.color(QPalette::Text));
+            colors.setColor(QPalette::PlaceholderText, colors.color(QPalette::Base));
+            page.setPalette(colors);
+            QCoreApplication::processEvents();
+        };
+        theme(true);
+        QVERIFY(readablePlaceholder(page.input(), true));
+        auto *open = page.findChild<QPushButton *>(QStringLiteral("openCalculatorTool"));
+        open->click();
+        auto *stats = page.findChild<QDialog *>(QStringLiteral("statisticsDialog"));
+        QVERIFY(stats);
+        QVERIFY(readablePlaceholder(stats->findChild<QPlainTextEdit *>(QStringLiteral("seriesInput")), true));
+        stats->reject();
+        QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+        QTest::keyClick(page.input(), Qt::Key_3, Qt::AltModifier);
+        open->click();
+        auto *bits = page.findChild<QDialog *>(QStringLiteral("bitEditorDialog"));
+        QVERIFY(bits);
+        auto *source = bits->findChild<QLineEdit *>(QStringLiteral("bitExpression"));
+        for (bool dark : {true, false, true})
+        {
+            theme(dark);
+            QVERIFY(readablePlaceholder(source, dark));
+        }
+        bits->reject();
+        QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+        page.input()->setPlainText(QStringLiteral("1"));
+        page.submit();
+        QTest::keyClick(page.input(), Qt::Key_K, Qt::ControlModifier);
+        auto *find = page.findChild<QDialog *>(QStringLiteral("historyFinder"));
+        QVERIFY(find);
+        auto *query = find->findChild<QLineEdit *>(QStringLiteral("historyQuery"));
+        QVERIFY(readablePlaceholder(query, true));
+        theme(false);
+        QVERIFY(readablePlaceholder(query, false));
+        find->reject();
+        QCOMPARE(page.history().count(), 1);
+    }
     void sampleSessionRoundTripAcrossTools()
     {
         // 公开示例也要走真实恢复、选择、工具回填和重新保存路径。永远只打开临时副本。

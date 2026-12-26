@@ -5,6 +5,8 @@
 #include <QAbstractButton>
 #include <QEvent>
 #include <QFontMetrics>
+#include <QLineEdit>
+#include <QPlainTextEdit>
 #include <QVariant>
 
 namespace {
@@ -50,6 +52,14 @@ void CalculatorStyle::prepareButton(QAbstractButton *button)
         metrics->updateMetrics();
     else
         new ButtonMetrics(button);
+}
+
+void CalculatorStyle::applyPlaceholderColor(QWidget *editor, const QPalette &source)
+{
+    // Qt 5.15.2 下深层输入框可能沿用系统的浅色主题占位色。样式表生效后单独设置该角色。
+    auto colors = editor->palette();
+    colors.setColor(QPalette::PlaceholderText, blend(source.color(QPalette::Base), source.color(QPalette::Text), 68));
+    editor->setPalette(colors);
 }
 
 QPalette CalculatorStyle::palette(const QPalette &source)
@@ -334,6 +344,10 @@ void CalculatorStyle::applyDialog(QDialog *dialog, const QPalette &source)
     dialog->setPalette(palette(source));
     if (dialog->parentWidget()) dialog->setFont(dialog->parentWidget()->font());
     dialog->setStyleSheet(sheet(source, dialog->font()));
+    for (auto *edit : dialog->findChildren<QLineEdit *>())
+        if (!edit->placeholderText().isEmpty()) applyPlaceholderColor(edit, source);
+    for (auto *edit : dialog->findChildren<QPlainTextEdit *>())
+        if (!edit->placeholderText().isEmpty()) applyPlaceholderColor(edit, source);
     for (auto *box : dialog->findChildren<QDialogButtonBox *>())
         for (auto *button : box->buttons()) prepareButton(button);
 }

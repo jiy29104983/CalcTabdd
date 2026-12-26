@@ -1970,6 +1970,8 @@ void CalculatorPage::applyTheme()
     QScopedValueRollback<bool> applying(m_applyingTheme, true);
     const QPalette colors = palette();
     setStyleSheet(CalculatorStyle::sheet(colors, font()));
+    CalculatorStyle::applyPlaceholderColor(m_input, colors);
+    CalculatorStyle::applyPlaceholderColor(m_definitionInput, colors);
     if (m_findButton) m_findButton->setIcon(CalculatorArt::icon(CalculatorTool::History, colors));
     using Command = CalculatorArt::Command;
     m_exportButton->setIcon(CalculatorArt::commandIcon(Command::Export, colors));
